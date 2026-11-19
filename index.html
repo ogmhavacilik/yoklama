@@ -57,6 +57,10 @@
    <script src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
 
     
+    <!-- Chart.js & JSZip -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+
     <!-- Import Maps for Modules -->
     <script type="importmap">
 {
@@ -73,6 +77,1402 @@
 </head>
 <body class="bg-forest-800 min-h-screen text-forest-50 font-sans antialiased selection:bg-forest-500 selection:text-white">
     <div id="root"></div>
+
+    <script>
+        const REPORT_SUMMARY_FLEETS = ['AT-802', 'T-70', 'BELL-429 (MERKEZ)', 'BELL-429 (TAŞRA)', 'B-360', 'C-650'];
+
+        const STAT_CHART_DEFINITIONS = [
+            { id: 1, key: 'chart1', sheetName: '1-Birim Ort Görev İzin (Gün)', fleetKey: null },
+            { id: 2, key: 'chart2', sheetName: '2-Birim Ort İzin Toplam Gün', fleetKey: null },
+            { id: 3, key: 'chart3', sheetName: '3-Birim Ort Görev İzin (%)', fleetKey: null },
+            { id: 4, key: 'chart4', sheetName: '4-Mesai Görev Bekleme Ort', fleetKey: null },
+            { id: 5, key: 'AT-802', sheetName: '5-AT-802 FMİ YÜZDESİ', fleetKey: 'AT-802' },
+            { id: 6, key: 'T-70', sheetName: '6-T-70 FMİ YÜZDESİ', fleetKey: 'T-70' },
+            { id: 7, key: 'BELL-429 (MERKEZ)', sheetName: '7-BELL-429 MERKEZ FMİ YÜZDESİ', fleetKey: 'BELL-429 (MERKEZ)' },
+            { id: 8, key: 'BELL-429 (TAŞRA)', sheetName: '8-BELL-429 TAŞRA FMİ YÜZDESİ', fleetKey: 'BELL-429 (TAŞRA)' },
+            { id: 9, key: 'B-360', sheetName: '9-B-360 FMİ YÜZDESİ', fleetKey: 'B-360' },
+            { id: 10, key: 'C-650', sheetName: '10-C-650 FMİ YÜZDESİ', fleetKey: 'C-650' }
+        ];
+
+        const FLEET_TO_SHEET_NAME = STAT_CHART_DEFINITIONS.reduce((acc, item) => {
+            if (item.fleetKey) acc[item.fleetKey] = item.sheetName;
+            return acc;
+        }, {});
+
+        const escapeXmlAttr = (str) => {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&apos;');
+        };
+
+        const formatSheetRangeRef = (sheetName, rangeRef) => {
+            const safeSheet = String(sheetName).replace(/'/g, "''");
+            return `'${safeSheet}'!${rangeRef}`;
+        };
+
+        const buildChartXml = (spec) => {
+            const {
+                title = '',
+                barSeries = [],
+                lineSeries = [],
+                valAxisMax = null,
+                valAxisMin = 0,
+                valAxisNumFmt = 'General'
+            } = spec;
+
+            const buildStrCache = (arr) => {
+                const pts = arr.map((v, i) => `<c:pt idx="${i}"><c:v>${escapeXmlAttr(v)}</c:v></c:pt>`).join('');
+                return `<c:strCache><c:ptCount val="${arr.length}"/>${pts}</c:strCache>`;
+            };
+
+            const buildNumCache = (arr, fmt = 'General') => {
+                const pts = arr.map((v, i) => {
+                    const num = Number(v);
+                    return `<c:pt idx="${i}"><c:v>${Number.isFinite(num) ? num : 0}</c:v></c:pt>`;
+                }).join('');
+                return `<c:numCache><c:formatCode>${escapeXmlAttr(fmt)}</c:formatCode><c:ptCount val="${arr.length}"/>${pts}</c:numCache>`;
+            };
+
+            let serIdx = 0;
+
+            const barSeriesXml = barSeries.map(s => {
+                const idx = serIdx++;
+                const color = (s.colorHex || '258F4D').replace('#', '');
+                const cats = s.categories || [];
+                const vals = s.values || [];
+                return `<c:ser><c:idx val="${idx}"/><c:order val="${idx}"/><c:tx><c:strRef><c:f>${escapeXmlAttr(s.nameFormula)}</c:f>${buildStrCache([s.nameCache || ''])}</c:strRef></c:tx><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:ln w="6350"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></a:ln></c:spPr><c:invertIfNegative val="0"/><c:cat><c:strRef><c:f>${escapeXmlAttr(s.catFormula)}</c:f>${buildStrCache(cats)}</c:strRef></c:cat><c:val><c:numRef><c:f>${escapeXmlAttr(s.valFormula)}</c:f>${buildNumCache(vals, s.numFmt || valAxisNumFmt)}</c:numRef></c:val></c:ser>`;
+            }).join('');
+
+            const lineSeriesXml = lineSeries.map(s => {
+                const idx = serIdx++;
+                const color = (s.colorHex || 'E74C3C').replace('#', '');
+                const cats = s.categories || [];
+                const vals = s.values || [];
+                return `<c:ser><c:idx val="${idx}"/><c:order val="${idx}"/><c:tx><c:strRef><c:f>${escapeXmlAttr(s.nameFormula)}</c:f>${buildStrCache([s.nameCache || ''])}</c:strRef></c:tx><c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill>${s.dashed ? '<a:prstDash val="dash"/>' : ''}</a:ln></c:spPr><c:marker><c:symbol val="none"/></c:marker><c:cat><c:strRef><c:f>${escapeXmlAttr(s.catFormula)}</c:f>${buildStrCache(cats)}</c:strRef></c:cat><c:val><c:numRef><c:f>${escapeXmlAttr(s.valFormula)}</c:f>${buildNumCache(vals, s.numFmt || valAxisNumFmt)}</c:numRef></c:val><c:smooth val="0"/></c:ser>`;
+            }).join('');
+
+            const barChartXml = barSeries.length > 0 ? `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>${barSeriesXml}<c:dLbls><c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls><c:gapWidth val="150"/><c:overlap val="-15"/><c:axId val="1001"/><c:axId val="1002"/></c:barChart>` : '';
+            const lineChartXml = lineSeries.length > 0 ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${lineSeriesXml}<c:dLbls><c:showLegendKey val="0"/><c:showVal val="0"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/></c:dLbls><c:axId val="1001"/><c:axId val="1002"/></c:lineChart>` : '';
+            const scalingXml = `<c:scaling><c:orientation val="minMax"/>${valAxisMin !== null && valAxisMin !== undefined ? `<c:min val="${valAxisMin}"/>` : ''}${valAxisMax !== null && valAxisMax !== undefined ? `<c:max val="${valAxisMax}"/>` : ''}</c:scaling>`;
+
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:date1904 val="0"/><c:lang val="tr-TR"/><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1300" b="1"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:defRPr></a:pPr><a:r><a:rPr lang="tr-TR" sz="1300" b="1"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:rPr><a:t>${escapeXmlAttr(title)}</a:t></a:r></a:p></c:rich></c:tx><c:layout/><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/>${barChartXml}${lineChartXml}<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:crossAx val="1002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="1002"/>${scalingXml}<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="${escapeXmlAttr(valAxisNumFmt)}" sourceLinked="0"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="1001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
+        };
+
+        const buildDrawingXml = (anchor, chartRelId = 'rId1', chartName = 'Chart') => {
+            const { fromCol = 0, fromRow = 11, toCol = 8, toRow = 32 } = anchor || {};
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor><xdr:from><xdr:col>${fromCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${fromRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${toCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${toRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="${escapeXmlAttr(chartName)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${chartRelId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
+        };
+
+        const injectExcelChartsIntoBuffer = async (buffer, chartSpecs) => {
+            if (!window.JSZip || !chartSpecs || chartSpecs.length === 0) return buffer;
+
+            const zip = await window.JSZip.loadAsync(buffer);
+            const wbXmlFile = zip.file('xl/workbook.xml');
+            const wbRelsFile = zip.file('xl/_rels/workbook.xml.rels');
+            const contentTypesFile = zip.file('[Content_Types].xml');
+            if (!wbXmlFile || !wbRelsFile || !contentTypesFile) return buffer;
+
+            const wbXml = await wbXmlFile.async('string');
+            const wbRelsXml = await wbRelsFile.async('string');
+            let contentTypesXml = await contentTypesFile.async('string');
+
+            const sheetFileMap = {};
+            const sheetMatches = [...wbXml.matchAll(/<sheet[^>]*name="([^"]+)"[^>]*r:id="([^"]+)"/g)];
+            for (const m of sheetMatches) {
+                const rawName = m[1].replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+                const rId = m[2];
+                const relMatch = wbRelsXml.match(new RegExp(`<Relationship[^>]*Id="${rId}"[^>]*Target="([^"]+)"`));
+                if (relMatch && relMatch[1]) {
+                    const target = relMatch[1].startsWith('/') ? relMatch[1].slice(1) : `xl/${relMatch[1]}`;
+                    sheetFileMap[rawName] = target;
+                }
+            }
+
+            const addedContentTypes = [];
+
+            for (let i = 0; i < chartSpecs.length; i++) {
+                const spec = chartSpecs[i];
+                const sheetPath = sheetFileMap[spec.sheetName];
+                if (!sheetPath) continue;
+
+                const sheetFile = zip.file(sheetPath);
+                if (!sheetFile) continue;
+
+                const chartNum = i + 1;
+                const chartFilePath = `xl/charts/chart${chartNum}.xml`;
+                const drawingFilePath = `xl/drawings/drawing${chartNum}.xml`;
+                const drawingRelsPath = `xl/drawings/_rels/drawing${chartNum}.xml.rels`;
+
+                zip.file(chartFilePath, buildChartXml(spec));
+                zip.file(drawingFilePath, buildDrawingXml(spec.anchor, 'rId1', `Grafik ${chartNum}`));
+                zip.file(drawingRelsPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${chartNum}.xml"/></Relationships>`);
+
+                const sheetFileName = sheetPath.split('/').pop();
+                const sheetRelsPath = `xl/worksheets/_rels/${sheetFileName}.rels`;
+                let sheetRelsXml = zip.file(sheetRelsPath)
+                    ? await zip.file(sheetRelsPath).async('string')
+                    : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"></Relationships>`;
+
+                const existingIds = [...sheetRelsXml.matchAll(/Id="rId(\d+)"/g)].map(m => Number(m[1]));
+                const nextIdNum = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 1;
+                const drawingRelId = `rId${nextIdNum}`;
+
+                const relTag = `<Relationship Id="${drawingRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${chartNum}.xml"/>`;
+                sheetRelsXml = sheetRelsXml.replace('</Relationships>', `${relTag}</Relationships>`);
+                zip.file(sheetRelsPath, sheetRelsXml);
+
+                let sheetXml = await sheetFile.async('string');
+                const drawingTag = `<drawing r:id="${drawingRelId}"/>`;
+                if (sheetXml.includes('<legacyDrawing')) {
+                    sheetXml = sheetXml.replace('<legacyDrawing', `${drawingTag}<legacyDrawing`);
+                } else if (sheetXml.includes('<tableParts')) {
+                    sheetXml = sheetXml.replace('<tableParts', `${drawingTag}<tableParts`);
+                } else if (sheetXml.includes('<extLst')) {
+                    sheetXml = sheetXml.replace('<extLst', `${drawingTag}<extLst`);
+                } else {
+                    sheetXml = sheetXml.replace('</worksheet>', `${drawingTag}</worksheet>`);
+                }
+                zip.file(sheetPath, sheetXml);
+
+                addedContentTypes.push(
+                    `<Override PartName="/${drawingFilePath}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`,
+                    `<Override PartName="/${chartFilePath}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`
+                );
+            }
+
+            if (addedContentTypes.length > 0) {
+                contentTypesXml = contentTypesXml.replace('</Types>', `${addedContentTypes.join('')}</Types>`);
+                zip.file('[Content_Types].xml', contentTypesXml);
+            }
+
+            return await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
+        };
+
+        const addUnitBreakdownWorksheets = ({
+            workbook,
+            personStats,
+            days,
+            dateTitleRange,
+            thinBorder,
+            mediumBorder,
+            greyFill
+        }) => {
+            const unitSheetsConfig = [
+                { sheetName: 'AT-802', sections: [{ title: 'AT-802', fleetGroup: 'AT-802' }] },
+                { sheetName: 'T-70', sections: [{ title: 'T-70', fleetGroup: 'T-70' }] },
+                {
+                    sheetName: 'BELL-429',
+                    sections: [
+                        { title: 'BELL-429 (MERKEZ)', fleetGroup: 'BELL-429 (MERKEZ)' },
+                        { title: 'BELL-429 (TAŞRA)', fleetGroup: 'BELL-429 (TAŞRA)' }
+                    ]
+                },
+                { sheetName: 'B-360', sections: [{ title: 'B-360', fleetGroup: 'B-360' }] },
+                { sheetName: 'C-650', sections: [{ title: 'C-650', fleetGroup: 'C-650' }] }
+            ];
+
+            const breakdownLinks = {};
+            const colWidths = [
+                { key: 'sira', width: 7 },
+                { key: 'ad', width: 30 },
+                { key: 'planli', width: 15 },
+                { key: 'plansiz', width: 15 },
+                { key: 'bekleme', width: 13 },
+                { key: 'mesai', width: 13 },
+                { key: 'toplamGorev', width: 14 },
+                { key: 'fmi', width: 12 },
+                { key: 'yi', width: 12 },
+                { key: 'gi', width: 12 },
+                { key: 'diger', width: 12 },
+                { key: 'toplamIzin', width: 15 },
+                { key: 'oran', width: 24 },
+                { key: 'toplamGun', width: 15 },
+                { key: 'durum', width: 42 }
+            ];
+            const headersBreakdown = [
+                'SIRA', 'AD SOYADI', 'PLANLI GÖREV', 'PLANSIZ GÖREV', 'BEKLEME', 'MESAİ', 'TOPLAM',
+                'FMİ', 'Yİ', 'Gİ/Mİ', 'DİĞER', 'TOPLAM', 'GÖREV/İZİN ORANI', 'TOPLAM GÜN', 'DURUM / AÇIKLAMA'
+            ];
+
+            unitSheetsConfig.forEach(cfg => {
+                const sheet = workbook.addWorksheet(cfg.sheetName, {
+                    views: [{ showGridLines: true }]
+                });
+                sheet.columns = colWidths;
+
+                let curRow = 1;
+
+                cfg.sections.forEach((sec, secIdx) => {
+                    if (secIdx > 0) {
+                        curRow += 1; // Bir alt bolume gecmeden once bos satir birak
+                    }
+
+                    const sectionStartRow = curRow;
+                    breakdownLinks[sec.fleetGroup] = `#'${cfg.sheetName}'!A${sectionStartRow}`;
+
+                    // Baslik Satiri
+                    sheet.getRow(curRow).height = 30;
+                    sheet.mergeCells(`A${curRow}:O${curRow}`);
+                    const secTitleCell = sheet.getCell(`A${curRow}`);
+                    secTitleCell.value = `${dateTitleRange} - ${sec.title} PERSONEL DAĞILIMI (DÖNEM: ${days.length} GÜN)`;
+                    secTitleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFC00000' } };
+                    secTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                    for (let c = 1; c <= 15; c++) {
+                        sheet.getRow(curRow).getCell(c).border = mediumBorder;
+                    }
+                    curRow++;
+
+                    // Ust Grup Baslik Satiri (Genel Ozet ile birebir ayni)
+                    sheet.getRow(curRow).height = 22;
+                    sheet.mergeCells(`A${curRow}:B${curRow}`);
+                    const backCell = sheet.getCell(`A${curRow}`);
+                    backCell.value = { text: '← Genel Özet Sayfasına Dön', hyperlink: `#'Genel Özet'!A1` };
+                    backCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
+                    backCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+
+                    sheet.mergeCells(`C${curRow}:G${curRow}`);
+                    const gCell = sheet.getCell(`C${curRow}`);
+                    gCell.value = 'MESAİ-GÖREV-BEKLEME';
+                    gCell.font = { name: 'Calibri', size: 11, bold: true };
+                    gCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+                    sheet.mergeCells(`H${curRow}:L${curRow}`);
+                    const iCell = sheet.getCell(`H${curRow}`);
+                    iCell.value = 'İZİN VE DİĞER DURUMLAR';
+                    iCell.font = { name: 'Calibri', size: 11, bold: true };
+                    iCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+                    sheet.mergeCells(`M${curRow}:O${curRow}`);
+                    const eCell = sheet.getCell(`M${curRow}`);
+                    eCell.value = 'GENEL DEĞERLENDİRME VE TOPLAM GÜN';
+                    eCell.font = { name: 'Calibri', size: 11, bold: true };
+                    eCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+                    for (let c = 1; c <= 15; c++) {
+                        sheet.getRow(curRow).getCell(c).border = thinBorder;
+                    }
+                    curRow++;
+
+                    // Sutun Baslik Satiri
+                    sheet.getRow(curRow).height = 24;
+                    headersBreakdown.forEach((h, hIdx) => {
+                        const cell = sheet.getRow(curRow).getCell(hIdx + 1);
+                        cell.value = h;
+                        cell.font = { name: 'Calibri', size: 10, bold: true };
+                        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                        cell.border = thinBorder;
+                        if (hIdx + 1 === 7 || hIdx + 1 === 12 || hIdx + 1 === 14) {
+                            cell.fill = greyFill;
+                        }
+                    });
+                    curRow++;
+
+                    const secStats = personStats
+                        .filter(st => st.fleetGroup === sec.fleetGroup)
+                        .sort((a, b) => (a.person.rank || 999) - (b.person.rank || 999));
+
+                    if (secStats.length === 0) {
+                        sheet.getRow(curRow).height = 22;
+                        sheet.mergeCells(`A${curRow}:O${curRow}`);
+                        const emptyCell = sheet.getCell(`A${curRow}`);
+                        emptyCell.value = `${sec.title} biriminde seçili dönem için personel kaydı bulunamadı.`;
+                        emptyCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF595959' } };
+                        emptyCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                        for (let c = 1; c <= 15; c++) {
+                            sheet.getRow(curRow).getCell(c).border = thinBorder;
+                        }
+                        curRow++;
+                        return;
+                    }
+
+                    const firstDataRow = curRow;
+                    const includedRows = [];
+
+                    secStats.forEach((st, pIdx) => {
+                        const row = sheet.getRow(curRow);
+                        row.height = 20;
+                        const totalGun = st.toplamGorev + st.toplamIzin;
+                        let durumDesc = `Tam Dönem (${days.length} Gün)`;
+                        if (st.isExcluded) {
+                            durumDesc = '* Ortalamaya Dahil Değil';
+                        } else if (totalGun !== days.length) {
+                            durumDesc = `Dönem İçi (${totalGun}/${days.length} Gün)`;
+                        }
+
+                        if (!st.isExcluded) {
+                            includedRows.push(curRow);
+                        }
+
+                        row.getCell(1).value = pIdx + 1;
+                        row.getCell(2).value = st.person.fullName || '';
+                        row.getCell(3).value = st.planliGorev;
+                        row.getCell(4).value = st.plansizGorev;
+                        row.getCell(5).value = st.bekleme;
+                        row.getCell(6).value = st.mesai;
+                        row.getCell(7).value = { formula: `SUM(C${curRow}:F${curRow})`, result: st.toplamGorev };
+                        row.getCell(8).value = st.fmi;
+                        row.getCell(9).value = st.yi;
+                        row.getCell(10).value = st.gi;
+                        row.getCell(11).value = st.diger;
+                        row.getCell(12).value = { formula: `SUM(H${curRow}:K${curRow})`, result: st.toplamIzin };
+                        row.getCell(13).value = {
+                            formula: `IF(N${curRow}>0, ROUND((L${curRow}/N${curRow})*100,0)&"% İZİN-%"&(100-ROUND((L${curRow}/N${curRow})*100,0))&" GÖREV", "-")`,
+                            result: st.oranText
+                        };
+                        row.getCell(14).value = { formula: `G${curRow}+L${curRow}`, result: totalGun };
+                        row.getCell(15).value = durumDesc;
+
+                        row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+                        row.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                        for (let c = 3; c <= 14; c++) {
+                            row.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' };
+                            row.getCell(c).font = {
+                                name: 'Calibri',
+                                size: 10,
+                                bold: (c === 7 || c === 12 || c === 14)
+                            };
+                            if (c === 7 || c === 12 || c === 14) {
+                                row.getCell(c).fill = greyFill;
+                            }
+                        }
+                        row.getCell(15).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                        if (st.isExcluded) {
+                            row.getCell(15).font = { name: 'Calibri', size: 9, bold: true, italic: true, color: { argb: 'FFFF0000' } };
+                        } else if (totalGun !== days.length) {
+                            row.getCell(15).font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FFC00000' } };
+                        } else {
+                            row.getCell(15).font = { name: 'Calibri', size: 9 };
+                        }
+                        row.getCell(1).font = { name: 'Calibri', size: 10 };
+                        row.getCell(2).font = { name: 'Calibri', size: 10, bold: true };
+
+                        for (let c = 1; c <= 15; c++) {
+                            row.getCell(c).border = thinBorder;
+                        }
+                        curRow++;
+                    });
+
+                    const lastDataRow = curRow - 1;
+                    const avgTargets = includedRows.length > 0
+                        ? includedRows
+                        : secStats.map((_, i) => firstDataRow + i);
+                    const avgList = includedRows.length > 0
+                        ? secStats.filter(st => !st.isExcluded)
+                        : secStats;
+                    const avgColFormula = (colLetter) => {
+                        if (avgTargets.length === secStats.length) {
+                            return `ROUND(AVERAGE(${colLetter}${firstDataRow}:${colLetter}${lastDataRow}), 1)`;
+                        }
+                        return `ROUND(AVERAGE(${avgTargets.map(r => `${colLetter}${r}`).join(',')}), 1)`;
+                    };
+                    const meanVal = (getter) => avgList.length > 0
+                        ? Number((avgList.reduce((acc, item) => acc + getter(item), 0) / avgList.length).toFixed(1))
+                        : 0;
+
+                    const mPlanli = meanVal(s => s.planliGorev);
+                    const mPlansiz = meanVal(s => s.plansizGorev);
+                    const mBekleme = meanVal(s => s.bekleme);
+                    const mMesai = meanVal(s => s.mesai);
+                    const mToplamGorev = Number((mPlanli + mPlansiz + mBekleme + mMesai).toFixed(1));
+                    const mFmi = meanVal(s => s.fmi);
+                    const mYi = meanVal(s => s.yi);
+                    const mGi = meanVal(s => s.gi);
+                    const mDiger = meanVal(s => s.diger);
+                    const mToplamIzin = Number((mFmi + mYi + mGi + mDiger).toFixed(1));
+                    const mTotalGun = Number((mToplamGorev + mToplamIzin).toFixed(1));
+                    const mIzinPct = mTotalGun > 0 ? Math.round((mToplamIzin / mTotalGun) * 100) : 0;
+                    const mOranText = mTotalGun > 0 ? `${mIzinPct}% İZİN-%${100 - mIzinPct} GÖREV` : '-';
+
+                    const avgRow = sheet.getRow(curRow);
+                    avgRow.height = 22;
+                    sheet.mergeCells(`A${curRow}:B${curRow}`);
+                    const avgLabelCell = sheet.getCell(`A${curRow}`);
+                    avgLabelCell.value = `${sec.title} ORTALAMASI`;
+                    avgLabelCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+                    avgRow.getCell(3).value = { formula: avgColFormula('C'), result: mPlanli };
+                    avgRow.getCell(4).value = { formula: avgColFormula('D'), result: mPlansiz };
+                    avgRow.getCell(5).value = { formula: avgColFormula('E'), result: mBekleme };
+                    avgRow.getCell(6).value = { formula: avgColFormula('F'), result: mMesai };
+                    avgRow.getCell(7).value = { formula: `SUM(C${curRow}:F${curRow})`, result: mToplamGorev };
+                    avgRow.getCell(8).value = { formula: avgColFormula('H'), result: mFmi };
+                    avgRow.getCell(9).value = { formula: avgColFormula('I'), result: mYi };
+                    avgRow.getCell(10).value = { formula: avgColFormula('J'), result: mGi };
+                    avgRow.getCell(11).value = { formula: avgColFormula('K'), result: mDiger };
+                    avgRow.getCell(12).value = { formula: `SUM(H${curRow}:K${curRow})`, result: mToplamIzin };
+                    avgRow.getCell(13).value = {
+                        formula: `IF(N${curRow}>0, ROUND((L${curRow}/N${curRow})*100,0)&"% İZİN-%"&(100-ROUND((L${curRow}/N${curRow})*100,0))&" GÖREV", "-")`,
+                        result: mOranText
+                    };
+                    avgRow.getCell(14).value = { formula: `G${curRow}+L${curRow}`, result: mTotalGun };
+                    avgRow.getCell(15).value = `${avgList.length} Kişi Ortalaması`;
+
+                    for (let c = 1; c <= 15; c++) {
+                        avgRow.getCell(c).border = thinBorder;
+                        avgRow.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
+                        avgRow.getCell(c).font = { name: 'Calibri', size: 10, bold: true };
+                        if (c >= 3 && c <= 14) avgRow.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' };
+                    }
+                    avgRow.getCell(15).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                    curRow++;
+
+                    const secExcluded = secStats.filter(st => st.isExcluded);
+                    if (secExcluded.length > 0) {
+                        sheet.mergeCells(`A${curRow}:O${curRow}`);
+                        const exCell = sheet.getCell(`A${curRow}`);
+                        exCell.value = `* NOT: ${secExcluded.map(st => st.person.fullName).join(', ')} ortalamaya dahil edilmemiştir.`;
+                        exCell.font = { name: 'Calibri', size: 9, bold: true, italic: true, color: { argb: 'FFFF0000' } };
+                        exCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                        sheet.getRow(curRow).height = 20;
+                        curRow++;
+                    }
+                });
+            });
+
+            return breakdownLinks;
+        };
+
+        const buildStatisticsExcelBuffer = async ({
+            ExcelJS,
+            days,
+            dateTitleRange,
+            personStats,
+            getBalancedAverages,
+            summaryFleets,
+            customOrbisFmi
+        }) => {
+            const workbook = new ExcelJS.Workbook();
+            workbook.creator = 'OGM Uçuş İşletme';
+            workbook.created = new Date();
+            workbook.calcProperties.fullCalcOnLoad = true;
+
+            const chartSpecs = [];
+
+            const thinBorder = {
+                top: { style: 'thin', color: { argb: 'FF000000' } },
+                left: { style: 'thin', color: { argb: 'FF000000' } },
+                bottom: { style: 'thin', color: { argb: 'FF000000' } },
+                right: { style: 'thin', color: { argb: 'FF000000' } }
+            };
+            const mediumBorder = {
+                top: { style: 'medium', color: { argb: 'FF000000' } },
+                left: { style: 'medium', color: { argb: 'FF000000' } },
+                bottom: { style: 'medium', color: { argb: 'FF000000' } },
+                right: { style: 'medium', color: { argb: 'FF000000' } }
+            };
+            const greyFill = {
+                type: 'pattern',
+                pattern: 'solid',
+                fgColor: { argb: 'FFD9D9D9' }
+            };
+
+            // 1. SAYFA: GENEL ÖZET
+            const summarySheet = workbook.addWorksheet('Genel Özet', {
+                views: [{ showGridLines: true }]
+            });
+            summarySheet.columns = [
+                { key: 'filo', width: 22 },
+                { key: 'planli', width: 16 },
+                { key: 'plansiz', width: 16 },
+                { key: 'bekleme', width: 14 },
+                { key: 'mesai', width: 14 },
+                { key: 'toplamGorev', width: 14 },
+                { key: 'fmi', width: 12 },
+                { key: 'yi', width: 12 },
+                { key: 'gi', width: 12 },
+                { key: 'diger', width: 12 },
+                { key: 'toplamIzin', width: 16 },
+                { key: 'oran', width: 24 },
+                { key: 'toplamGun', width: 16 },
+                { key: 'durum', width: 62 }
+            ];
+
+            summarySheet.getRow(1).height = 32;
+            summarySheet.mergeCells('A1:N1');
+            const titleCell = summarySheet.getCell('A1');
+            titleCell.value = `${dateTitleRange} UÇUŞ EKİPLERİ DURUM ÇİZELGESİ (DÖNEM: ${days.length} GÜN)`;
+            titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFC00000' } };
+            titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+            for (let c = 1; c <= 14; c++) {
+                summarySheet.getRow(1).getCell(c).border = mediumBorder;
+            }
+
+            summarySheet.getRow(2).height = 22;
+            summarySheet.mergeCells('B2:F2');
+            const gorevGroupCell = summarySheet.getCell('B2');
+            gorevGroupCell.value = 'MESAİ-GÖREV-BEKLEME';
+            gorevGroupCell.font = { name: 'Calibri', size: 11, bold: true };
+            gorevGroupCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+            summarySheet.mergeCells('G2:K2');
+            const izinGroupCell = summarySheet.getCell('G2');
+            izinGroupCell.value = 'İZİN VE DİĞER DURUMLAR';
+            izinGroupCell.font = { name: 'Calibri', size: 11, bold: true };
+            izinGroupCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+            summarySheet.mergeCells('L2:N2');
+            const evalGroupCell = summarySheet.getCell('L2');
+            evalGroupCell.value = 'GENEL DEĞERLENDİRME VE TOPLAM GÜN';
+            evalGroupCell.font = { name: 'Calibri', size: 11, bold: true };
+            evalGroupCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+            for (let c = 1; c <= 14; c++) {
+                summarySheet.getRow(2).getCell(c).border = thinBorder;
+            }
+
+            summarySheet.getRow(3).height = 24;
+            const headersSummary = [
+                'FİLO', 'PLANLI GÖREV', 'PLANSIZ GÖREV', 'BEKLEME', 'MESAİ', 'TOPLAM',
+                'FMİ', 'Yİ', 'Gİ/Mİ', 'DİĞER', 'TOPLAM', 'GÖREV/İZİN ORANI', 'TOPLAM GÜN', 'DURUM / AÇIKLAMA'
+            ];
+            headersSummary.forEach((h, idx) => {
+                const cell = summarySheet.getRow(3).getCell(idx + 1);
+                cell.value = h;
+                cell.font = { name: 'Calibri', size: 10, bold: true };
+                cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                cell.border = thinBorder;
+                if (idx + 1 === 6 || idx + 1 === 11 || idx + 1 === 13) {
+                    cell.fill = greyFill;
+                }
+            });
+
+            const summaryFleetMetrics = [];
+            const fleetCount = summaryFleets.length || 1;
+            summaryFleets.forEach((fleetName, fIdx) => {
+                const activeList = personStats.filter(st => st.fleetGroup === fleetName && !st.isExcluded);
+                const allList = personStats.filter(st => st.fleetGroup === fleetName);
+                const list = activeList.length > 0 ? activeList : allList;
+
+                const {
+                    avgPlanli, avgPlansiz, avgBekleme, avgMesai, avgToplamGorev,
+                    avgFmi, avgYi, avgGi, avgDiger, avgToplamIzin, totalAll
+                } = getBalancedAverages(list);
+
+                const izinPct = totalAll > 0 ? Math.round((avgToplamIzin / totalAll) * 100) : 0;
+                const gorevPct = totalAll > 0 ? (100 - izinPct) : 0;
+                const oranText = totalAll > 0 ? `${izinPct}% İZİN-%${gorevPct} GÖREV` : '';
+
+                summaryFleetMetrics.push({
+                    fleetName,
+                    avgPlanli,
+                    avgPlansiz,
+                    avgBekleme,
+                    avgMesai,
+                    avgToplamGorev,
+                    avgFmi,
+                    avgYi,
+                    avgGi,
+                    avgDiger,
+                    avgToplamIzin,
+                    totalAll,
+                    izinPct,
+                    gorevPct,
+                    oranText
+                });
+
+                const hasPartialPerson = allList.some(st => (st.toplamGorev + st.toplamIzin) !== days.length);
+                let durumText = `Tam Dönem (${days.length} Gün)`;
+                if (hasPartialPerson) {
+                    durumText = `* Dönem içi katılan/ayrılan var (Ort. Gün: ${totalAll} / Hedef: ${days.length})`;
+                }
+
+                const rowNumber = 4 + fIdx;
+                const row = summarySheet.getRow(rowNumber);
+                row.height = 22;
+
+                const targetSheetName = FLEET_TO_SHEET_NAME[fleetName] || fleetName;
+                const cellFleet = row.getCell(1);
+                cellFleet.value = { text: fleetName, hyperlink: `#'${targetSheetName}'!A1` };
+                cellFleet.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
+                cellFleet.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+
+                const values = [
+                    avgPlanli,
+                    avgPlansiz,
+                    avgBekleme,
+                    avgMesai,
+                    { formula: `SUM(B${rowNumber}:E${rowNumber})`, result: avgToplamGorev },
+                    avgFmi,
+                    avgYi,
+                    avgGi,
+                    avgDiger,
+                    { formula: `SUM(G${rowNumber}:J${rowNumber})`, result: avgToplamIzin },
+                    { formula: `IF(M${rowNumber}>0, ROUND((K${rowNumber}/M${rowNumber})*100,0)&"% İZİN-%"&(100-ROUND((K${rowNumber}/M${rowNumber})*100,0))&" GÖREV", "")`, result: oranText },
+                    { formula: `F${rowNumber}+K${rowNumber}`, result: totalAll },
+                    durumText
+                ];
+                values.forEach((v, vIdx) => {
+                    const cell = row.getCell(vIdx + 2);
+                    cell.value = v;
+                    cell.font = { name: 'Calibri', size: 10, bold: (vIdx + 2 === 6 || vIdx + 2 === 11 || vIdx + 2 === 13) };
+                    if (vIdx + 2 === 14) {
+                        cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                        if (hasPartialPerson) {
+                            cell.font = { name: 'Calibri', size: 9, italic: true, bold: true, color: { argb: 'FFC00000' } };
+                        }
+                    } else {
+                        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+                    }
+                    if (vIdx + 2 === 6 || vIdx + 2 === 11 || vIdx + 2 === 13) {
+                        cell.fill = greyFill;
+                    }
+                });
+
+                for (let c = 1; c <= 14; c++) {
+                    row.getCell(c).border = thinBorder;
+                }
+            });
+
+            // GENEL ORTALAMA SATIRI (SATIR 10)
+            const meanSummaryMetric = (key) => Number((summaryFleetMetrics.reduce((a, m) => a + (Number(m[key]) || 0), 0) / fleetCount).toFixed(1));
+            const overallAvgPlanli = meanSummaryMetric('avgPlanli');
+            const overallAvgPlansiz = meanSummaryMetric('avgPlansiz');
+            const overallAvgBekleme = meanSummaryMetric('avgBekleme');
+            const overallAvgMesai = meanSummaryMetric('avgMesai');
+            const overallAvgGorev = meanSummaryMetric('avgToplamGorev');
+            const overallAvgFmi = meanSummaryMetric('avgFmi');
+            const overallAvgYi = meanSummaryMetric('avgYi');
+            const overallAvgGi = meanSummaryMetric('avgGi');
+            const overallAvgDiger = meanSummaryMetric('avgDiger');
+            const overallAvgIzin = meanSummaryMetric('avgToplamIzin');
+            const overallAvgTotal = meanSummaryMetric('totalAll');
+            const overallAvgIzinPctExact = overallAvgTotal > 0 ? Number(((overallAvgIzin / overallAvgTotal) * 100).toFixed(1)) : 0;
+            const overallIzinPctInt = overallAvgTotal > 0 ? Math.round((overallAvgIzin / overallAvgTotal) * 100) : 0;
+            const overallOranText = overallAvgTotal > 0 ? `${overallIzinPctInt}% İZİN-%${100 - overallIzinPctInt} GÖREV` : '';
+
+            const avgSummaryRowNum = 4 + summaryFleets.length;
+            const avgEndDataRow = avgSummaryRowNum - 1;
+            const avgSummaryRow = summarySheet.getRow(avgSummaryRowNum);
+            avgSummaryRow.height = 24;
+
+            avgSummaryRow.getCell(1).value = 'GENEL ORTALAMA';
+            avgSummaryRow.getCell(1).font = { name: 'Calibri', size: 10, bold: true };
+            avgSummaryRow.getCell(1).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            avgSummaryRow.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+
+            const avgSummaryValues = [
+                { formula: `ROUND(AVERAGE(B4:B${avgEndDataRow}), 1)`, result: overallAvgPlanli },
+                { formula: `ROUND(AVERAGE(C4:C${avgEndDataRow}), 1)`, result: overallAvgPlansiz },
+                { formula: `ROUND(AVERAGE(D4:D${avgEndDataRow}), 1)`, result: overallAvgBekleme },
+                { formula: `ROUND(AVERAGE(E4:E${avgEndDataRow}), 1)`, result: overallAvgMesai },
+                { formula: `ROUND(AVERAGE(F4:F${avgEndDataRow}), 1)`, result: overallAvgGorev },
+                { formula: `ROUND(AVERAGE(G4:G${avgEndDataRow}), 1)`, result: overallAvgFmi },
+                { formula: `ROUND(AVERAGE(H4:H${avgEndDataRow}), 1)`, result: overallAvgYi },
+                { formula: `ROUND(AVERAGE(I4:I${avgEndDataRow}), 1)`, result: overallAvgGi },
+                { formula: `ROUND(AVERAGE(J4:J${avgEndDataRow}), 1)`, result: overallAvgDiger },
+                { formula: `ROUND(AVERAGE(K4:K${avgEndDataRow}), 1)`, result: overallAvgIzin },
+                { formula: `IF(M${avgSummaryRowNum}>0, ROUND((K${avgSummaryRowNum}/M${avgSummaryRowNum})*100,0)&"% İZİN-%"&(100-ROUND((K${avgSummaryRowNum}/M${avgSummaryRowNum})*100,0))&" GÖREV", "")`, result: overallOranText },
+                { formula: `ROUND(AVERAGE(M4:M${avgEndDataRow}), 1)`, result: overallAvgTotal },
+                `Tüm Birimler Genel Ortalaması (İzin Ort: ${overallAvgIzin} Gün)`
+            ];
+
+            avgSummaryValues.forEach((v, vIdx) => {
+                const colIdx = vIdx + 2;
+                const cell = avgSummaryRow.getCell(colIdx);
+                cell.value = v;
+                if (colIdx === 14) {
+                    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+                    cell.font = { name: 'Calibri', size: 9, bold: true, italic: true };
+                    cell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                } else if (colIdx === 6 || colIdx === 11 || colIdx === 13) {
+                    cell.fill = greyFill;
+                    cell.font = { name: 'Calibri', size: 10, bold: true };
+                    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+                } else {
+                    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } };
+                    cell.font = { name: 'Calibri', size: 10, bold: true };
+                    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+                }
+            });
+            for (let c = 1; c <= 14; c++) {
+                avgSummaryRow.getCell(c).border = thinBorder;
+            }
+
+            const overallExcluded = personStats.filter(st => st.isExcluded);
+            let lastSummaryRow = avgSummaryRowNum;
+            if (overallExcluded.length > 0) {
+                lastSummaryRow += 2;
+                summarySheet.mergeCells(`A${lastSummaryRow}:N${lastSummaryRow}`);
+                const noteCell = summarySheet.getCell(`A${lastSummaryRow}`);
+                const excludedStr = overallExcluded.map(st => `${st.person.fullName} (${st.fleetGroup})`).join(', ');
+                noteCell.value = `* NOT: ${excludedStr} birim ortalamasına dahil edilmemiştir.`;
+                noteCell.font = { name: 'Calibri', size: 10, bold: true, italic: true, color: { argb: 'FFFF0000' } };
+                noteCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                summarySheet.getRow(lastSummaryRow).height = 24;
+            }
+
+            const startInfoRow = lastSummaryRow + 2;
+            summarySheet.mergeCells(`A${startInfoRow}:N${startInfoRow}`);
+            const headerInfoCell = summarySheet.getCell(`A${startInfoRow}`);
+            headerInfoCell.value = 'BİLGİLENDİRME: Bu rapor Yoklama Takip Sisteminden alınan veriler ile otomatik oluşturulmuştur.';
+            headerInfoCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1F4E79' } };
+            headerInfoCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            summarySheet.getRow(startInfoRow).height = 22;
+
+            const infoLines = [
+                '• PLANLI GÖREV: Yoklama Takip Sisteminde görev türü Planlı olarak girilen görev günleri.',
+                '• PLANSIZ GÖREV: Yoklama Takip Sisteminde görev türü Plansız (Acil/Yangın/Sondaj vb.) olarak girilen görev günleri.',
+                '• BEKLEME: Yoklama durumu veya açıklamasında Bekleme kaydı olan günler.',
+                '• MESAİ: Normal mesai (X), görevsel toplantılar (D-OGM, D-SSB TOPLANTI) ile yarım izinlerin mesai payları.',
+                '• FMİ / Yİ / Gİ/Mİ: Fazla Mesai İzinleri (FMİ), Yıllık İzinler (Yİ), Günlük İzin (G.İ) ve Mazeret İzinleri (M.İ).',
+                '• DİĞER: İdari İzin (Resmi Tatil, Bayram vb.), D-Muayene (Hastane), Ölüm İzni, Evlilik İzni, Refakatçi İzni, P.Yok (Personel Yok), Kurs, Rapor, Hastane ve Yok günleri.',
+                `• TOPLAM GÜN: Personelin aktif çalıştığı dönemin (Mesai-Görev-Bekleme + İzin ve Diğer) toplam gün sayısıdır (Seçilen Dönem Hedefi: ${days.length} Gün).`
+            ];
+
+            infoLines.forEach((lineText, idx) => {
+                const curRow = startInfoRow + 1 + idx;
+                summarySheet.mergeCells(`A${curRow}:N${curRow}`);
+                const c = summarySheet.getCell(`A${curRow}`);
+                c.value = lineText;
+                c.font = { name: 'Calibri', size: 9, italic: true, color: { argb: 'FF595959' } };
+                c.alignment = { horizontal: 'left', vertical: 'middle', indent: 2 };
+                summarySheet.getRow(curRow).height = 18;
+            });
+
+            const startChartNavRow = startInfoRow + infoLines.length + 2;
+            summarySheet.mergeCells(`A${startChartNavRow}:N${startChartNavRow}`);
+            const headerChartCell = summarySheet.getCell(`A${startChartNavRow}`);
+            headerChartCell.value = 'GRAFİKLER VE ANALİZLER (Bağlantı adları ilgili sayfa sekme adlarıyla birebir aynıdır):';
+            headerChartCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF1F4E79' } };
+            headerChartCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            summarySheet.getRow(startChartNavRow).height = 24;
+
+            STAT_CHART_DEFINITIONS.forEach((chartDef, idx) => {
+                const curRow = startChartNavRow + 1 + idx;
+                summarySheet.mergeCells(`A${curRow}:N${curRow}`);
+                const c = summarySheet.getCell(`A${curRow}`);
+                c.value = { text: chartDef.sheetName, hyperlink: `#'${chartDef.sheetName}'!A1` };
+                c.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
+                c.alignment = { horizontal: 'left', vertical: 'middle', indent: 2 };
+                summarySheet.getRow(curRow).height = 20;
+            });
+
+            // 1B. BİRİM BAZLI PERSONEL DAĞILIM SAYFALARI (AT-802, T-70, BELL-429 [Merkez+Taşra], B-360, C-650)
+            const breakdownLinks = addUnitBreakdownWorksheets({
+                workbook,
+                personStats,
+                days,
+                dateTitleRange,
+                thinBorder,
+                mediumBorder,
+                greyFill
+            });
+            summaryFleets.forEach((fleetName, fIdx) => {
+                if (breakdownLinks[fleetName]) {
+                    summarySheet.getRow(4 + fIdx).getCell(1).value = {
+                        text: fleetName,
+                        hyperlink: breakdownLinks[fleetName]
+                    };
+                }
+            });
+
+            // 2. SAYFA: GENEL FMİ KULLANIM YÜZDESİ
+            const genelFmiSheetName = 'GENEL FMİ KULLANIM YÜZDESİ';
+            const genelFmiSheet = workbook.addWorksheet(genelFmiSheetName, {
+                views: [{ showGridLines: true }]
+            });
+            genelFmiSheet.columns = [
+                { key: 'sira', width: 8 },
+                { key: 'ad', width: 32 },
+                { key: 'birim', width: 24 },
+                { key: 'kullanilan', width: 16 },
+                { key: 'hakEdilen', width: 18 },
+                { key: 'oran', width: 20 },
+                { key: 'spacer', width: 4 },
+                { key: 'sumBirim', width: 24 },
+                { key: 'sumKullanilan', width: 20 },
+                { key: 'sumOran', width: 20 },
+                { key: 'genelFmiOrt', width: 20 }
+            ];
+
+            genelFmiSheet.getRow(1).height = 30;
+            genelFmiSheet.mergeCells('A1:F1');
+            const fmiTitle = genelFmiSheet.getCell('A1');
+            fmiTitle.value = `${dateTitleRange} - GENEL FMİ KULLANIM YÜZDESİ VE ORBİS HAK EDİLEN LİSTESİ`;
+            fmiTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF1F4E79' } };
+            fmiTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+            for (let c = 1; c <= 6; c++) {
+                genelFmiSheet.getRow(1).getCell(c).border = mediumBorder;
+            }
+
+            genelFmiSheet.mergeCells('H1:K1');
+            const fmiBackCell = genelFmiSheet.getCell('H1');
+            fmiBackCell.value = { text: '← Genel Özet Sayfasına Dön', hyperlink: `#'Genel Özet'!A1` };
+            fmiBackCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
+            fmiBackCell.alignment = { horizontal: 'center', vertical: 'middle' };
+            for (let c = 8; c <= 11; c++) {
+                genelFmiSheet.getRow(1).getCell(c).border = thinBorder;
+            }
+
+            genelFmiSheet.getRow(2).height = 24;
+            const fmiHeaders = ['SIRA', 'AD SOYADI', 'FİLO / BİRİM', 'KULLANILAN FMİ', 'HAK EDİLEN FMİ', 'FMİ KULLANIM YÜZDESİ'];
+            fmiHeaders.forEach((h, idx) => {
+                const cell = genelFmiSheet.getRow(2).getCell(idx + 1);
+                cell.value = h;
+                cell.font = { name: 'Calibri', size: 10, bold: true };
+                cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                cell.border = thinBorder;
+                cell.fill = idx + 1 === 5 ? { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } } : greyFill;
+            });
+
+            let fmiRowIdx = 3;
+            const sortedPersonStatsForFmi = [...personStats].sort((a, b) => a.fleet.localeCompare(b.fleet) || (a.person.rank || 999) - (b.person.rank || 999));
+            const personFmiRowMap = {};
+
+            sortedPersonStatsForFmi.forEach((st, idx) => {
+                personFmiRowMap[st.person.id] = fmiRowIdx;
+                const row = genelFmiSheet.getRow(fmiRowIdx);
+                row.height = 20;
+
+                const webOrbisRaw = customOrbisFmi[st.person.id];
+                const hasWebOrbis = webOrbisRaw !== undefined && webOrbisRaw !== '' && !Number.isNaN(Number(webOrbisRaw));
+                const hakEdilenVal = hasWebOrbis ? Number(webOrbisRaw) : "";
+                const calcFmiPct = hasWebOrbis && Number(webOrbisRaw) > 0 ? Number(((st.fmi / Number(webOrbisRaw)) * 100).toFixed(1)) : 0;
+
+                row.getCell(1).value = idx + 1;
+                row.getCell(2).value = st.person.fullName || '';
+                row.getCell(3).value = st.fleetGroup || st.fleet;
+                row.getCell(4).value = st.fmi;
+                row.getCell(5).value = hakEdilenVal;
+                row.getCell(6).value = { formula: `IF(E${fmiRowIdx}>0, ROUND((D${fmiRowIdx}/E${fmiRowIdx})*100, 1), 0)`, result: calcFmiPct };
+                row.getCell(6).numFmt = '0.0"%"';
+
+                row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+                row.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                row.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+                row.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+                row.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' };
+                row.getCell(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
+                row.getCell(6).alignment = { horizontal: 'center', vertical: 'middle' };
+
+                for (let c = 1; c <= 6; c++) {
+                    row.getCell(c).border = thinBorder;
+                }
+                fmiRowIdx++;
+            });
+
+            const lastFmiDataRow = Math.max(3, fmiRowIdx - 1);
+            const sumHeaders = ['FİLO / BİRİM', 'ORT. KULLANILAN FMİ', 'ORT. FMİ YÜZDESİ (%)', 'GENEL FMİ ORT. (%)'];
+            sumHeaders.forEach((h, idx) => {
+                const cell = genelFmiSheet.getRow(2).getCell(8 + idx);
+                cell.value = h;
+                cell.font = { name: 'Calibri', size: 10, bold: true };
+                cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                cell.border = thinBorder;
+                cell.fill = greyFill;
+            });
+
+            const fmiSummaryUnitVals = [];
+            summaryFleets.forEach((fleetName) => {
+                const fleetList = sortedPersonStatsForFmi.filter(s => (s.fleetGroup || s.fleet) === fleetName);
+                const avgKullanilan = fleetList.length > 0 ? Number((fleetList.reduce((a, b) => a + b.fmi, 0) / fleetList.length).toFixed(1)) : 0;
+                const pctVals = fleetList.map(s => {
+                    const w = customOrbisFmi[s.person.id];
+                    const h = w !== undefined && w !== '' && !Number.isNaN(Number(w)) ? Number(w) : 0;
+                    return h > 0 ? Number(((s.fmi / h) * 100).toFixed(1)) : 0;
+                });
+                const avgOran = pctVals.length > 0 ? Number((pctVals.reduce((a, b) => a + b, 0) / pctVals.length).toFixed(1)) : 0;
+                fmiSummaryUnitVals.push({ fleetName, avgKullanilan, avgOran });
+            });
+            const overallAvgFmiPct = fmiSummaryUnitVals.length > 0
+                ? Number((fmiSummaryUnitVals.reduce((a, b) => a + b.avgOran, 0) / fmiSummaryUnitVals.length).toFixed(1))
+                : 0;
+
+            fmiSummaryUnitVals.forEach((uItem, idx) => {
+                const rNum = 3 + idx;
+                const row = genelFmiSheet.getRow(rNum);
+                row.getCell(8).value = uItem.fleetName;
+                row.getCell(8).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                row.getCell(9).value = {
+                    formula: `IF(COUNTIF($C$3:$C$${lastFmiDataRow}, H${rNum})>0, ROUND(SUMIF($C$3:$C$${lastFmiDataRow}, H${rNum}, $D$3:$D$${lastFmiDataRow})/COUNTIF($C$3:$C$${lastFmiDataRow}, H${rNum}), 1), 0)`,
+                    result: uItem.avgKullanilan
+                };
+                row.getCell(9).alignment = { horizontal: 'center', vertical: 'middle' };
+                row.getCell(10).value = {
+                    formula: `IF(COUNTIF($C$3:$C$${lastFmiDataRow}, H${rNum})>0, ROUND(SUMIF($C$3:$C$${lastFmiDataRow}, H${rNum}, $F$3:$F$${lastFmiDataRow})/COUNTIF($C$3:$C$${lastFmiDataRow}, H${rNum}), 1), 0)`,
+                    result: uItem.avgOran
+                };
+                row.getCell(10).numFmt = '0.0"%"';
+                row.getCell(10).alignment = { horizontal: 'center', vertical: 'middle' };
+
+                row.getCell(11).value = {
+                    formula: `ROUND(AVERAGE($J$3:$J$${2 + summaryFleets.length}), 1)`,
+                    result: overallAvgFmiPct
+                };
+                row.getCell(11).numFmt = '0.0"%"';
+                row.getCell(11).alignment = { horizontal: 'center', vertical: 'middle' };
+
+                for (let c = 8; c <= 11; c++) {
+                    row.getCell(c).border = thinBorder;
+                    row.getCell(c).font = {
+                        name: 'Calibri',
+                        size: 10,
+                        bold: c === 11
+                    };
+                }
+            });
+
+            chartSpecs.push({
+                sheetName: genelFmiSheetName,
+                title: 'BİRİM BAZLI ORT. FMİ KULLANIM YÜZDESİ (%)',
+                anchor: { fromCol: 7, fromRow: 10, toCol: 14, toRow: 28 },
+                valAxisMin: 0,
+                valAxisNumFmt: '0.0"%"',
+                barSeries: [
+                    {
+                        nameFormula: formatSheetRangeRef(genelFmiSheetName, '$J$2'),
+                        nameCache: 'ORT. FMİ YÜZDESİ (%)',
+                        catFormula: formatSheetRangeRef(genelFmiSheetName, '$H$3:$H$8'),
+                        categories: fmiSummaryUnitVals.map(v => v.fleetName),
+                        valFormula: formatSheetRangeRef(genelFmiSheetName, '$J$3:$J$8'),
+                        values: fmiSummaryUnitVals.map(v => v.avgOran),
+                        colorHex: '16A085',
+                        numFmt: '0.0"%"'
+                    }
+                ],
+                lineSeries: [
+                    {
+                        nameFormula: formatSheetRangeRef(genelFmiSheetName, '$K$2'),
+                        nameCache: 'GENEL FMİ ORT. (%)',
+                        catFormula: formatSheetRangeRef(genelFmiSheetName, '$H$3:$H$8'),
+                        categories: fmiSummaryUnitVals.map(v => v.fleetName),
+                        valFormula: formatSheetRangeRef(genelFmiSheetName, '$K$3:$K$8'),
+                        values: fmiSummaryUnitVals.map(() => overallAvgFmiPct),
+                        colorHex: 'E74C3C',
+                        dashed: false,
+                        numFmt: '0.0"%"'
+                    }
+                ]
+            });
+
+            // 3. GENEL ÖZET GRAFİK SAYFALARI (1..4)
+            const summaryChartDefs = STAT_CHART_DEFINITIONS.filter(d => !d.fleetKey);
+            summaryChartDefs.forEach(g => {
+                const sheetName = g.sheetName;
+                const gSheet = workbook.addWorksheet(sheetName, { views: [{ showGridLines: true }] });
+                gSheet.columns = [
+                    { key: 'col1', width: 32 },
+                    { key: 'col2', width: 24 },
+                    { key: 'col3', width: 24 },
+                    { key: 'col4', width: 25 },
+                    { key: 'col5', width: 32 }
+                ];
+
+                gSheet.getRow(1).height = 32;
+                gSheet.mergeCells('A1:E1');
+                const gTitle = gSheet.getCell('A1');
+                gTitle.value = `${dateTitleRange} - ${sheetName}`;
+                gTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF1F4E79' } };
+                gTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+                for (let c = 1; c <= 5; c++) {
+                    gSheet.getRow(1).getCell(c).border = mediumBorder;
+                }
+
+                gSheet.getRow(2).height = 24;
+                gSheet.mergeCells('A2:E2');
+                const gBack = gSheet.getCell('A2');
+                gBack.value = { text: '← Genel Özet Sayfasına Dön', hyperlink: `#'Genel Özet'!A1` };
+                gBack.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
+                gBack.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                for (let c = 1; c <= 5; c++) {
+                    gSheet.getRow(2).getCell(c).border = thinBorder;
+                }
+
+                gSheet.getRow(4).height = 24;
+                let h1 = 'TOPLAM GÖREV (GÜN)', h2 = 'TOPLAM İZİN (GÜN)', hLine = 'GENEL İZİN ORT. (GÜN)', h3 = 'GÖREV / İZİN ORANI';
+                if (g.id === 2) { h1 = 'TOPLAM İZİN (GÜN)'; h2 = 'DÖNEM HEDEF GÜN'; hLine = 'GENEL İZİN ORT. (GÜN)'; h3 = 'İZİN ORANI (%)'; }
+                else if (g.id === 3) { h1 = 'GÖREV ORANI (%)'; h2 = 'İZİN ORANI (%)'; hLine = 'GENEL İZİN ORT. (%)'; h3 = 'AKTİF DÖNEM GÜNÜ'; }
+                else if (g.id === 4) { h1 = 'MESAİ-GÖREV-BEKLEME'; h2 = 'DÖNEM HEDEF GÜN'; hLine = 'GENEL MESAİ-GÖREV ORT.'; h3 = 'DURUM / AÇIKLAMA'; }
+
+                const gHeaders = ['FİLO / BİRİM', h1, h2, hLine, h3];
+                gHeaders.forEach((h, idx) => {
+                    const cell = gSheet.getRow(4).getCell(idx + 1);
+                    cell.value = h;
+                    cell.font = { name: 'Calibri', size: 10, bold: true };
+                    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                    cell.border = thinBorder;
+                    cell.fill = greyFill;
+                });
+
+                const chartCategories = [];
+                const chartSeries1 = [];
+                const chartSeries2 = [];
+                const chartLineSeries = [];
+
+                summaryFleetMetrics.forEach((fm, idx) => {
+                    const rNum = 5 + idx;
+                    const sumRow = 4 + idx;
+                    const row = gSheet.getRow(rNum);
+                    row.height = 20;
+
+                    chartCategories.push(fm.fleetName);
+                    row.getCell(1).value = { formula: `'Genel Özet'!A${sumRow}`, result: fm.fleetName };
+
+                    if (g.id === 1) {
+                        chartSeries1.push(fm.avgToplamGorev);
+                        chartSeries2.push(fm.avgToplamIzin);
+                        chartLineSeries.push(overallAvgIzin);
+                        row.getCell(2).value = { formula: `'Genel Özet'!F${sumRow}`, result: fm.avgToplamGorev };
+                        row.getCell(3).value = { formula: `'Genel Özet'!K${sumRow}`, result: fm.avgToplamIzin };
+                        row.getCell(4).value = { formula: `'Genel Özet'!$K$${avgSummaryRowNum}`, result: overallAvgIzin };
+                        row.getCell(5).value = { formula: `'Genel Özet'!L${sumRow}`, result: fm.oranText };
+                    } else if (g.id === 2) {
+                        chartSeries1.push(fm.avgToplamIzin);
+                        chartSeries2.push(days.length);
+                        chartLineSeries.push(overallAvgIzin);
+                        row.getCell(2).value = { formula: `'Genel Özet'!K${sumRow}`, result: fm.avgToplamIzin };
+                        row.getCell(3).value = days.length;
+                        row.getCell(4).value = { formula: `'Genel Özet'!$K$${avgSummaryRowNum}`, result: overallAvgIzin };
+                        row.getCell(5).value = {
+                            formula: `IF('Genel Özet'!M${sumRow}>0, "%"&ROUND(('Genel Özet'!K${sumRow}/'Genel Özet'!M${sumRow})*100,0)&" İzin Oranı", "-")`,
+                            result: `%${fm.izinPct} İzin Oranı`
+                        };
+                    } else if (g.id === 3) {
+                        chartSeries1.push(fm.gorevPct);
+                        chartSeries2.push(fm.izinPct);
+                        chartLineSeries.push(overallAvgIzinPctExact);
+                        row.getCell(2).value = {
+                            formula: `IF('Genel Özet'!M${sumRow}>0, ROUND(('Genel Özet'!F${sumRow}/'Genel Özet'!M${sumRow})*100, 0), 0)`,
+                            result: fm.gorevPct
+                        };
+                        row.getCell(2).numFmt = '0"%"';
+                        row.getCell(3).value = {
+                            formula: `IF('Genel Özet'!M${sumRow}>0, ROUND(('Genel Özet'!K${sumRow}/'Genel Özet'!M${sumRow})*100, 0), 0)`,
+                            result: fm.izinPct
+                        };
+                        row.getCell(3).numFmt = '0"%"';
+                        row.getCell(4).value = {
+                            formula: `IF('Genel Özet'!$M$${avgSummaryRowNum}>0, ROUND(('Genel Özet'!$K$${avgSummaryRowNum}/'Genel Özet'!$M$${avgSummaryRowNum})*100, 1), 0)`,
+                            result: overallAvgIzinPctExact
+                        };
+                        row.getCell(4).numFmt = '0.0"%"';
+                        row.getCell(5).value = { formula: `"Aktif Gün: "&'Genel Özet'!M${sumRow}`, result: `Aktif Gün: ${fm.totalAll}` };
+                    } else {
+                        chartSeries1.push(fm.avgToplamGorev);
+                        chartSeries2.push(days.length);
+                        chartLineSeries.push(overallAvgGorev);
+                        row.getCell(2).value = { formula: `'Genel Özet'!F${sumRow}`, result: fm.avgToplamGorev };
+                        row.getCell(3).value = days.length;
+                        row.getCell(4).value = { formula: `'Genel Özet'!$F$${avgSummaryRowNum}`, result: overallAvgGorev };
+                        row.getCell(5).value = 'Mesai-Görev-Bekleme Toplamı';
+                    }
+
+                    for (let c = 1; c <= 5; c++) {
+                        row.getCell(c).border = thinBorder;
+                        row.getCell(c).alignment = { horizontal: c === 1 || c === 5 ? 'left' : 'center', vertical: 'middle', indent: c === 1 ? 1 : 0 };
+                        row.getCell(c).font = {
+                            name: 'Calibri',
+                            size: 10,
+                            bold: c === 4
+                        };
+                    }
+                });
+
+                const colorPairs = {
+                    1: ['258F4D', 'E67E22'],
+                    2: ['3498DB', '7F8C8D'],
+                    3: ['27AE60', 'F1C40F'],
+                    4: ['9B59B6', '7F8C8D']
+                };
+                const [c1, c2] = colorPairs[g.id] || ['258F4D', 'E67E22'];
+                const isPctChart = g.id === 3;
+
+                chartSpecs.push({
+                    sheetName,
+                    title: sheetName,
+                    anchor: { fromCol: 0, fromRow: 11, toCol: 8, toRow: 32 },
+                    valAxisMin: 0,
+                    valAxisMax: isPctChart ? 100 : null,
+                    valAxisNumFmt: isPctChart ? '0"%"' : 'General',
+                    barSeries: [
+                        {
+                            nameFormula: formatSheetRangeRef(sheetName, '$B$4'),
+                            nameCache: h1,
+                            catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
+                            categories: chartCategories,
+                            valFormula: formatSheetRangeRef(sheetName, '$B$5:$B$10'),
+                            values: chartSeries1,
+                            colorHex: c1,
+                            numFmt: isPctChart ? '0"%"' : 'General'
+                        },
+                        {
+                            nameFormula: formatSheetRangeRef(sheetName, '$C$4'),
+                            nameCache: h2,
+                            catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
+                            categories: chartCategories,
+                            valFormula: formatSheetRangeRef(sheetName, '$C$5:$C$10'),
+                            values: chartSeries2,
+                            colorHex: c2,
+                            numFmt: isPctChart ? '0"%"' : 'General'
+                        }
+                    ],
+                    lineSeries: [
+                        {
+                            nameFormula: formatSheetRangeRef(sheetName, '$D$4'),
+                            nameCache: hLine,
+                            catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
+                            categories: chartCategories,
+                            valFormula: formatSheetRangeRef(sheetName, '$D$5:$D$10'),
+                            values: chartLineSeries,
+                            colorHex: 'E74C3C',
+                            dashed: false,
+                            numFmt: isPctChart ? '0.0"%"' : 'General'
+                        }
+                    ]
+                });
+            });
+
+            // 4. HER BİRİM İÇİN AYRI FMİ YÜZDESİ SAYFALARI (5..10)
+            const unitChartDefs = STAT_CHART_DEFINITIONS.filter(d => !!d.fleetKey);
+            unitChartDefs.forEach(unitDef => {
+                const unitKey = unitDef.fleetKey;
+                const sheetName = unitDef.sheetName;
+                const unitPersonStats = personStats.filter(st => st.fleetGroup === unitKey);
+                unitPersonStats.sort((a, b) => (a.person.rank || 999) - (b.person.rank || 999));
+
+                const sheet = workbook.addWorksheet(sheetName, {
+                    views: [{ showGridLines: true }]
+                });
+
+                sheet.columns = [
+                    { key: 'sira', width: 7 },
+                    { key: 'ad', width: 30 },
+                    { key: 'izinYuzdesi', width: 16 },
+                    { key: 'kullanilanFmi', width: 16 },
+                    { key: 'hakEdilenFmi', width: 16 },
+                    { key: 'fmiYuzdesi', width: 16 },
+                    { key: 'ortIzin', width: 17 },
+                    { key: 'ortFmi', width: 17 }
+                ];
+
+                sheet.getRow(1).height = 30;
+                sheet.mergeCells('A1:H1');
+                const fTitle = sheet.getCell('A1');
+                fTitle.value = `${dateTitleRange} - ${sheetName} (DÖNEM: ${days.length} GÜN)`;
+                fTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFC00000' } };
+                fTitle.alignment = { horizontal: 'center', vertical: 'middle' };
+                for (let c = 1; c <= 8; c++) {
+                    sheet.getRow(1).getCell(c).border = mediumBorder;
+                }
+
+                sheet.getRow(2).height = 22;
+                sheet.mergeCells('A2:B2');
+                const uBack = sheet.getCell('A2');
+                uBack.value = { text: '← Genel Özet Sayfasına Dön', hyperlink: `#'Genel Özet'!A1` };
+                uBack.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
+                uBack.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+
+                sheet.mergeCells('C2:H2');
+                const fIzinCell = sheet.getCell('C2');
+                fIzinCell.value = 'İZİN YÜZDESİ VE ORBİS FMİ TAKİP TABLOSU (DEĞER DEĞİŞTİKÇE GRAFİK GÜNCELLENİR)';
+                fIzinCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1F4E79' } };
+                fIzinCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                for (let c = 1; c <= 8; c++) {
+                    sheet.getRow(2).getCell(c).border = thinBorder;
+                }
+
+                sheet.getRow(3).height = 26;
+                const fHeaders = [
+                    'SIRA', 'AD SOYADI', 'İZİN YÜZDESİ (%)', 'KULLANILAN FMİ',
+                    'HAK EDİLEN FMİ', 'FMİ YÜZDESİ (%)', 'BİRİM ORT. İZİN (%)', 'BİRİM ORT. FMİ (%)'
+                ];
+                fHeaders.forEach((h, idx) => {
+                    const cell = sheet.getRow(3).getCell(idx + 1);
+                    cell.value = h;
+                    cell.font = { name: 'Calibri', size: 10, bold: true };
+                    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                    cell.border = thinBorder;
+                    cell.fill = idx + 1 === 5 ? { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } } : greyFill;
+                });
+
+                let currentRow = 4;
+                const firstDataRow = 4;
+                const lastDataRow = unitPersonStats.length > 0 ? 4 + unitPersonStats.length - 1 : 4;
+                const avgRowIdx = unitPersonStats.length > 0 ? lastDataRow + 1 : 4;
+
+                const includedRowNums = [];
+                unitPersonStats.forEach((st, idx) => {
+                    if (!st.isExcluded) includedRowNums.push(4 + idx);
+                });
+                const avgRowRefs = includedRowNums.length > 0 ? includedRowNums : unitPersonStats.map((_, idx) => 4 + idx);
+
+                const buildAvgFormula = (colLetter) => {
+                    if (avgRowRefs.length === 0) return '0';
+                    if (avgRowRefs.length === unitPersonStats.length) {
+                        return `ROUND(AVERAGE(${colLetter}${firstDataRow}:${colLetter}${lastDataRow}), 1)`;
+                    }
+                    return `ROUND(AVERAGE(${avgRowRefs.map(r => `${colLetter}${r}`).join(',')}), 1)`;
+                };
+
+                const activeForAvg = unitPersonStats.filter(st => !st.isExcluded);
+                const listForAvg = activeForAvg.length > 0 ? activeForAvg : unitPersonStats;
+                const avgIzinPct = listForAvg.length > 0 ? Number((listForAvg.reduce((acc, c) => acc + c.izinPct, 0) / listForAvg.length).toFixed(1)) : 0;
+                const avgKullanilanFmi = listForAvg.length > 0 ? Number((listForAvg.reduce((acc, c) => acc + c.fmi, 0) / listForAvg.length).toFixed(1)) : 0;
+                const avgFmiPctList = listForAvg.map(st => {
+                    const w = customOrbisFmi[st.person.id];
+                    const h = w !== undefined && w !== '' && !Number.isNaN(Number(w)) ? Number(w) : 0;
+                    return h > 0 ? Number(((st.fmi / h) * 100).toFixed(1)) : 0;
+                });
+                const avgFmiPct = avgFmiPctList.length > 0 ? Number((avgFmiPctList.reduce((a, b) => a + b, 0) / avgFmiPctList.length).toFixed(1)) : 0;
+
+                const chartNames = [];
+                const chartIzinVals = [];
+                const chartFmiVals = [];
+                const chartAvgIzinVals = [];
+                const chartAvgFmiVals = [];
+
+                unitPersonStats.forEach((st, idx) => {
+                    const p = st.person;
+                    const row = sheet.getRow(currentRow);
+                    row.height = 20;
+
+                    const fmiRefRow = personFmiRowMap[p.id] || 3;
+                    const webOrbisRaw = customOrbisFmi[p.id];
+                    const hasWebOrbis = webOrbisRaw !== undefined && webOrbisRaw !== '' && !Number.isNaN(Number(webOrbisRaw));
+                    const hakEdilenVal = hasWebOrbis ? Number(webOrbisRaw) : 0;
+                    const personFmiPct = hakEdilenVal > 0 ? Number(((st.fmi / hakEdilenVal) * 100).toFixed(1)) : 0;
+
+                    row.getCell(1).value = idx + 1;
+                    row.getCell(2).value = p.fullName || '';
+                    row.getCell(3).value = st.izinPct;
+                    row.getCell(3).numFmt = '0"%"';
+                    row.getCell(4).value = st.fmi;
+                    row.getCell(5).value = {
+                        formula: `'GENEL FMİ KULLANIM YÜZDESİ'!E${fmiRefRow}`,
+                        result: hasWebOrbis ? hakEdilenVal : ''
+                    };
+                    row.getCell(6).value = {
+                        formula: `IF(E${currentRow}>0, ROUND((D${currentRow}/E${currentRow})*100, 1), 0)`,
+                        result: personFmiPct
+                    };
+                    row.getCell(6).numFmt = '0.0"%"';
+                    row.getCell(7).value = { formula: `$C$${avgRowIdx}`, result: avgIzinPct };
+                    row.getCell(7).numFmt = '0.0"%"';
+                    row.getCell(8).value = { formula: `$F$${avgRowIdx}`, result: avgFmiPct };
+                    row.getCell(8).numFmt = '0.0"%"';
+
+                    chartNames.push(p.fullName || '');
+                    chartIzinVals.push(st.izinPct);
+                    chartFmiVals.push(personFmiPct);
+                    chartAvgIzinVals.push(avgIzinPct);
+                    chartAvgFmiVals.push(avgFmiPct);
+
+                    row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+                    row.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                    for (let c = 3; c <= 8; c++) {
+                        row.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' };
+                    }
+                    row.getCell(5).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
+
+                    for (let c = 1; c <= 8; c++) {
+                        row.getCell(c).border = thinBorder;
+                    }
+                    currentRow++;
+                });
+
+                if (unitPersonStats.length > 0) {
+                    const avgRow = sheet.getRow(currentRow);
+                    avgRow.height = 22;
+                    sheet.mergeCells(`A${currentRow}:B${currentRow}`);
+                    const avgLabel = sheet.getCell(`A${currentRow}`);
+                    avgLabel.value = `${unitKey} FİLO ORTALAMASI`;
+                    avgLabel.font = { name: 'Calibri', size: 10, bold: true };
+                    avgLabel.alignment = { horizontal: 'center', vertical: 'middle' };
+
+                    avgRow.getCell(3).value = { formula: buildAvgFormula('C'), result: avgIzinPct };
+                    avgRow.getCell(3).numFmt = '0.0"%"';
+                    avgRow.getCell(4).value = { formula: buildAvgFormula('D'), result: avgKullanilanFmi };
+                    avgRow.getCell(5).value = { formula: `ROUND(AVERAGE(E${firstDataRow}:E${lastDataRow}), 1)`, result: 0 };
+                    avgRow.getCell(6).value = { formula: buildAvgFormula('F'), result: avgFmiPct };
+                    avgRow.getCell(6).numFmt = '0.0"%"';
+                    avgRow.getCell(7).value = { formula: `$C$${currentRow}`, result: avgIzinPct };
+                    avgRow.getCell(7).numFmt = '0.0"%"';
+                    avgRow.getCell(8).value = { formula: `$F$${currentRow}`, result: avgFmiPct };
+                    avgRow.getCell(8).numFmt = '0.0"%"';
+
+                    for (let c = 1; c <= 8; c++) {
+                        avgRow.getCell(c).border = thinBorder;
+                        avgRow.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
+                        avgRow.getCell(c).font = { name: 'Calibri', size: 10, bold: true };
+                        if (c >= 3) avgRow.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' };
+                    }
+                    currentRow++;
+
+                    chartSpecs.push({
+                        sheetName,
+                        title: `${sheetName} (Tablo Değiştikçe Otomatik Güncellenir)`,
+                        anchor: { fromCol: 9, fromRow: 2, toCol: 19, toRow: 27 },
+                        valAxisMin: 0,
+                        valAxisNumFmt: '0"%"',
+                        barSeries: [
+                            {
+                                nameFormula: formatSheetRangeRef(sheetName, '$C$3'),
+                                nameCache: 'İZİN YÜZDESİ (%)',
+                                catFormula: formatSheetRangeRef(sheetName, `$B$${firstDataRow}:$B$${lastDataRow}`),
+                                categories: chartNames,
+                                valFormula: formatSheetRangeRef(sheetName, `$C$${firstDataRow}:$C$${lastDataRow}`),
+                                values: chartIzinVals,
+                                colorHex: '2980B9',
+                                numFmt: '0"%"'
+                            },
+                            {
+                                nameFormula: formatSheetRangeRef(sheetName, '$F$3'),
+                                nameCache: 'FMİ YÜZDESİ (%)',
+                                catFormula: formatSheetRangeRef(sheetName, `$B$${firstDataRow}:$B$${lastDataRow}`),
+                                categories: chartNames,
+                                valFormula: formatSheetRangeRef(sheetName, `$F$${firstDataRow}:$F$${lastDataRow}`),
+                                values: chartFmiVals,
+                                colorHex: '16A085',
+                                numFmt: '0.0"%"'
+                            }
+                        ],
+                        lineSeries: [
+                            {
+                                nameFormula: formatSheetRangeRef(sheetName, '$G$3'),
+                                nameCache: 'BİRİM ORT. İZİN (%)',
+                                catFormula: formatSheetRangeRef(sheetName, `$B$${firstDataRow}:$B$${lastDataRow}`),
+                                categories: chartNames,
+                                valFormula: formatSheetRangeRef(sheetName, `$G$${firstDataRow}:$G$${lastDataRow}`),
+                                values: chartAvgIzinVals,
+                                colorHex: 'E74C3C',
+                                dashed: false,
+                                numFmt: '0.0"%"'
+                            },
+                            {
+                                nameFormula: formatSheetRangeRef(sheetName, '$H$3'),
+                                nameCache: 'BİRİM ORT. FMİ (%)',
+                                catFormula: formatSheetRangeRef(sheetName, `$B$${firstDataRow}:$B$${lastDataRow}`),
+                                categories: chartNames,
+                                valFormula: formatSheetRangeRef(sheetName, `$H$${firstDataRow}:$H$${lastDataRow}`),
+                                values: chartAvgFmiVals,
+                                colorHex: 'F39C12',
+                                dashed: true,
+                                numFmt: '0.0"%"'
+                            }
+                        ]
+                    });
+                }
+
+                const unitExcluded = unitPersonStats.filter(st => st.isExcluded);
+                if (unitExcluded.length > 0) {
+                    const noteRowIdx = currentRow + 1;
+                    sheet.mergeCells(`A${noteRowIdx}:H${noteRowIdx}`);
+                    const noteCell = sheet.getCell(`A${noteRowIdx}`);
+                    const excludedNames = unitExcluded.map(st => st.person.fullName).join(', ');
+                    noteCell.value = `* NOT: ${excludedNames} birim ortalamasına dahil edilmemiştir.`;
+                    noteCell.font = { name: 'Calibri', size: 10, bold: true, italic: true, color: { argb: 'FFFF0000' } };
+                    noteCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                    sheet.getRow(noteRowIdx).height = 24;
+                }
+            });
+
+            const rawBuffer = await workbook.xlsx.writeBuffer();
+            return await injectExcelChartsIntoBuffer(rawBuffer, chartSpecs);
+        };
+    </script>
 
     <script type="text/babel" data-type="module" data-presets="react">
         import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -299,6 +1699,21 @@
             return '';
         };
 
+        const normalizeAttendanceStatus = (status) => {
+            if (!status) return '';
+            const s = String(status).trim().toLocaleUpperCase('tr-TR');
+            if (s.includes('MESA') || s.includes('MEVCUT') || s.includes('HAZIR')) return AttendanceStatus.PRESENT;
+            if (s.includes('İDARİ İZİN') || s.includes('IDARI IZIN')) return AttendanceStatus.PUBLIC_HOLIDAY;
+            if (s.includes('İZİN') || s.includes('IZIN') || s.includes('F.M.İ') || s.includes('FMİ')) return AttendanceStatus.LEAVE;
+            if (s.includes('GÖREV') || s.includes('GOREV')) return AttendanceStatus.DUTY;
+            if (s.includes('KURS')) return AttendanceStatus.COURSE;
+            if (s.includes('RAPOR')) return AttendanceStatus.SICK;
+            if (s.includes('HASTANE')) return AttendanceStatus.HOSPITAL;
+            if (s.includes('YOK')) return AttendanceStatus.ABSENT;
+            if (s.includes('DİĞER') || s.includes('DIGER')) return AttendanceStatus.OTHER;
+            return status;
+        };
+
         const getDisplayTitle = (title, role) => {
             if (!title && !role) return '';
             const rawTitle = (title || role || '').toString();
@@ -457,14 +1872,29 @@
                         }
 
                         if (att && Array.isArray(att)) {
-                            const formattedAtt = att.map(r => ({
-                                ...r,
-                                id: String(r.id),
-                                personId: String(r.personId),
-                                date: normalizeDate(r.date),
-                                status: r.status === 'İzinli' ? 'İzin' : r.status,
-                                infoNote: String(r.infoNote || r.yoklamaBilgiNotu || r.memo || (Array.isArray(r) ? r[11] : '') || '')
-                            })).filter(r => r.status && r.status !== '');
+                            const formattedAtt = att.map(r => {
+                                const rawStatus = r.status !== undefined ? r.status : r.STATUS;
+                                const pId = r.personId !== undefined ? r.personId : r.PERSON_ID;
+                                const dVal = r.date !== undefined ? r.date : r.DATE;
+                                const dLoc = r.dutyLocation !== undefined ? r.dutyLocation : r.DUTY_LOCATION;
+                                const dLocDet = r.dutyLocationDetail !== undefined ? r.dutyLocationDetail : r.DUTY_LOCATION_DETAIL;
+                                const dType = r.dutyType !== undefined ? r.dutyType : r.DUTY_TYPE;
+                                const lType = r.leaveType !== undefined ? r.leaveType : r.LEAVE_TYPE;
+                                const nVal = r.note !== undefined ? r.note : r.NOTE;
+                                return {
+                                    ...r,
+                                    id: String(r.id || r.ID || `${pId}_${normalizeDate(dVal)}`),
+                                    personId: String(pId || ''),
+                                    date: normalizeDate(dVal),
+                                    status: normalizeAttendanceStatus(rawStatus),
+                                    dutyLocation: String(dLoc || ''),
+                                    dutyLocationDetail: String(dLocDet || ''),
+                                    dutyType: String(dType || 'Planlı'),
+                                    leaveType: String(lType || ''),
+                                    note: String(nVal || ''),
+                                    infoNote: String(r.infoNote || r.yoklamaBilgiNotu || r.memo || (Array.isArray(r) ? r[11] : '') || '')
+                                };
+                            }).filter(r => r.personId && r.date && r.status && r.status !== '');
 
                             // Önceki tarihli kayıtları koruyarak sadece gelen günün kayıtlarını harmanla
                             const existing = memoryCache.attendance || fastCache.get('attendance', []);
@@ -496,6 +1926,50 @@
             refresh: async () => {
                 memoryCache.preloadPromise = null;
                 await storageService.preload();
+            },
+            loadAttendanceRange: async (startDate, endDate) => {
+                const sDate = normalizeDate(startDate) || getTodayString();
+                const eDate = normalizeDate(endDate) || getTodayString();
+                const rangeStart = sDate <= eDate ? sDate : eDate;
+                const rangeEnd = sDate <= eDate ? eDate : sDate;
+                try {
+                    const att = await apiCall('get_attendance', { startDate: rangeStart, endDate: rangeEnd }, 60000, 1);
+                    if (att && Array.isArray(att)) {
+                        const formattedAtt = att.map(r => {
+                            const rawStatus = r.status !== undefined ? r.status : r.STATUS;
+                            const pId = r.personId !== undefined ? r.personId : r.PERSON_ID;
+                            const dVal = r.date !== undefined ? r.date : r.DATE;
+                            const dLoc = r.dutyLocation !== undefined ? r.dutyLocation : r.DUTY_LOCATION;
+                            const dLocDet = r.dutyLocationDetail !== undefined ? r.dutyLocationDetail : r.DUTY_LOCATION_DETAIL;
+                            const dType = r.dutyType !== undefined ? r.dutyType : r.DUTY_TYPE;
+                            const lType = r.leaveType !== undefined ? r.leaveType : r.LEAVE_TYPE;
+                            const nVal = r.note !== undefined ? r.note : r.NOTE;
+                            return {
+                                ...r,
+                                id: String(r.id || r.ID || `${pId}_${normalizeDate(dVal)}`),
+                                personId: String(pId || ''),
+                                date: normalizeDate(dVal),
+                                status: normalizeAttendanceStatus(rawStatus),
+                                dutyLocation: String(dLoc || ''),
+                                dutyLocationDetail: String(dLocDet || ''),
+                                dutyType: String(dType || 'Planlı'),
+                                leaveType: String(lType || ''),
+                                note: String(nVal || ''),
+                                infoNote: String(r.infoNote || r.yoklamaBilgiNotu || r.memo || (Array.isArray(r) ? r[11] : '') || '')
+                            };
+                        }).filter(r => r.personId && r.date && r.status && r.status !== '');
+
+                        const existing = memoryCache.attendance || fastCache.get('attendance', []);
+                        const keptOutside = existing.filter(x => !x.date || x.date < rangeStart || x.date > rangeEnd);
+                        const merged = [...keptOutside, ...formattedAtt];
+                        memoryCache.attendance = merged;
+                        fastCache.set('attendance', merged);
+                        return merged;
+                    }
+                } catch (e) {
+                    console.warn("Tarih aralığı verileri çekilirken uyarı (önbellek kullanılıyor):", e.message || e);
+                }
+                return memoryCache.attendance || fastCache.get('attendance', []);
             },
             getAircraftSync: () => memoryCache.aircraft || INITIAL_AIRCRAFT,
             getPersonnelSync: () => memoryCache.personnel || INITIAL_PERSONNEL,
@@ -624,7 +2098,7 @@
             AlertCircle, Users, Globe, Calendar, MessageSquare, CheckCircle, 
             BarChart3, Activity, FileText, Loader2, Plus, Edit2, MoreVertical, 
             CalendarDays, Lock, BookOpen, Camera, Upload, Image: ImageIcon, User, Save,
-            RefreshCw, CheckCircle2, Copy
+            RefreshCw, CheckCircle2, Copy, Download
         } = LucideIcons;
         const CheckIcon = CheckCircle2 || CheckCircle;
 
@@ -2612,6 +4086,500 @@
             return dates;
         };
 
+        const AnalyticsDashboardModal = ({
+            onClose,
+            sDate,
+            eDate,
+            dateTitleRange,
+            days,
+            personStats,
+            summaryFleets = REPORT_SUMMARY_FLEETS,
+            getBalancedAverages,
+            customOrbisFmi = {},
+            setCustomOrbisFmi,
+            onExportExcel
+        }) => {
+            const [activeTab, setActiveTab] = useState(0);
+            const canvasRef = useRef(null);
+            const chartInstanceRef = useRef(null);
+
+            const fleetSummaryRows = useMemo(() => {
+                return summaryFleets.map(fleetName => {
+                    const activeList = personStats.filter(st => st.fleetGroup === fleetName && !st.isExcluded);
+                    const allList = personStats.filter(st => st.fleetGroup === fleetName);
+                    const list = activeList.length > 0 ? activeList : allList;
+                    const avg = getBalancedAverages(list);
+                    const izinPct = avg.totalAll > 0 ? Math.round((avg.avgToplamIzin / avg.totalAll) * 100) : 0;
+                    const gorevPct = avg.totalAll > 0 ? (100 - izinPct) : 0;
+                    const oranText = avg.totalAll > 0 ? `${izinPct}% İZİN-%${gorevPct} GÖREV` : '-';
+                    const hasPartialPerson = allList.some(st => (st.toplamGorev + st.toplamIzin) !== days.length);
+                    return {
+                        fleetName,
+                        ...avg,
+                        izinPct,
+                        gorevPct,
+                        oranText,
+                        hasPartialPerson
+                    };
+                });
+            }, [summaryFleets, personStats, getBalancedAverages, days]);
+
+            const overallSummary = useMemo(() => {
+                const count = fleetSummaryRows.length || 1;
+                const mean = (key) => Number((fleetSummaryRows.reduce((a, r) => a + (Number(r[key]) || 0), 0) / count).toFixed(1));
+                const avgPlanli = mean('avgPlanli');
+                const avgPlansiz = mean('avgPlansiz');
+                const avgBekleme = mean('avgBekleme');
+                const avgMesai = mean('avgMesai');
+                const avgToplamGorev = mean('avgToplamGorev');
+                const avgFmi = mean('avgFmi');
+                const avgYi = mean('avgYi');
+                const avgGi = mean('avgGi');
+                const avgDiger = mean('avgDiger');
+                const avgToplamIzin = mean('avgToplamIzin');
+                const totalAll = mean('totalAll');
+                const izinPct = totalAll > 0 ? Number(((avgToplamIzin / totalAll) * 100).toFixed(1)) : 0;
+                const gorevPct = totalAll > 0 ? Number((100 - izinPct).toFixed(1)) : 0;
+                const oranText = totalAll > 0 ? `${Math.round(izinPct)}% İZİN-%${Math.round(gorevPct)} GÖREV` : '-';
+                return {
+                    avgPlanli, avgPlansiz, avgBekleme, avgMesai, avgToplamGorev,
+                    avgFmi, avgYi, avgGi, avgDiger, avgToplamIzin, totalAll,
+                    izinPct, gorevPct, oranText
+                };
+            }, [fleetSummaryRows]);
+
+            const activeChartDef = useMemo(() => {
+                return STAT_CHART_DEFINITIONS.find(c => c.id === activeTab) || null;
+            }, [activeTab]);
+
+            const activeUnitRows = useMemo(() => {
+                if (!activeChartDef || !activeChartDef.fleetKey) return [];
+                const unitStats = personStats.filter(st => st.fleetGroup === activeChartDef.fleetKey);
+                unitStats.sort((a, b) => (a.person.rank || 999) - (b.person.rank || 999));
+                return unitStats.map((st, idx) => {
+                    const hakEdilenRaw = customOrbisFmi[st.person.id];
+                    const hakEdilen = hakEdilenRaw !== undefined && hakEdilenRaw !== '' && !Number.isNaN(Number(hakEdilenRaw)) ? Number(hakEdilenRaw) : null;
+                    const fmiPct = hakEdilen && hakEdilen > 0 ? Number(((st.fmi / hakEdilen) * 100).toFixed(1)) : 0;
+                    return {
+                        index: idx + 1,
+                        st,
+                        hakEdilen,
+                        fmiPct
+                    };
+                });
+            }, [activeChartDef, personStats, customOrbisFmi]);
+
+            useEffect(() => {
+                if (activeTab === 0 || !canvasRef.current || !window.Chart) {
+                    if (chartInstanceRef.current) {
+                        chartInstanceRef.current.destroy();
+                        chartInstanceRef.current = null;
+                    }
+                    return;
+                }
+                if (chartInstanceRef.current) {
+                    chartInstanceRef.current.destroy();
+                }
+
+                const ctx = canvasRef.current.getContext('2d');
+                let chartConfig = { type: 'bar', data: { labels: [], datasets: [] }, options: { responsive: true, maintainAspectRatio: false } };
+                const labels = fleetSummaryRows.map(r => r.fleetName);
+
+                if (activeTab === 1) {
+                    chartConfig = {
+                        type: 'bar',
+                        data: {
+                            labels,
+                            datasets: [
+                                { label: 'Toplam Görev (Gün)', data: fleetSummaryRows.map(r => r.avgToplamGorev), backgroundColor: '#258f4d' },
+                                { label: 'Toplam İzin (Gün)', data: fleetSummaryRows.map(r => r.avgToplamIzin), backgroundColor: '#e67e22' },
+                                { label: `Genel İzin Ort. (${overallSummary.avgToplamIzin} Gün)`, data: fleetSummaryRows.map(() => overallSummary.avgToplamIzin), type: 'line', borderColor: '#e74c3c', borderWidth: 3, pointRadius: 0, fill: false }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { title: { display: true, text: activeChartDef.sheetName, color: '#fff', font: { size: 16 } }, legend: { labels: { color: '#e2e8f0' } } },
+                            scales: { x: { ticks: { color: '#ccc' } }, y: { beginAtZero: true, ticks: { color: '#ccc' } } }
+                        }
+                    };
+                } else if (activeTab === 2) {
+                    chartConfig = {
+                        type: 'bar',
+                        data: {
+                            labels,
+                            datasets: [
+                                { label: 'Toplam İzin (Gün)', data: fleetSummaryRows.map(r => r.avgToplamIzin), backgroundColor: '#3498db' },
+                                { label: 'Dönem Hedef Gün', data: fleetSummaryRows.map(() => days.length), backgroundColor: '#7f8c8d' },
+                                { label: `Genel İzin Ort. (${overallSummary.avgToplamIzin} Gün)`, data: fleetSummaryRows.map(() => overallSummary.avgToplamIzin), type: 'line', borderColor: '#e74c3c', borderWidth: 3, pointRadius: 0, fill: false }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { title: { display: true, text: activeChartDef.sheetName, color: '#fff', font: { size: 16 } }, legend: { labels: { color: '#e2e8f0' } } },
+                            scales: { x: { ticks: { color: '#ccc' } }, y: { beginAtZero: true, ticks: { color: '#ccc' } } }
+                        }
+                    };
+                } else if (activeTab === 3) {
+                    chartConfig = {
+                        type: 'bar',
+                        data: {
+                            labels,
+                            datasets: [
+                                { label: 'Görev Oranı (%)', data: fleetSummaryRows.map(r => r.gorevPct), backgroundColor: '#27ae60' },
+                                { label: 'İzin Oranı (%)', data: fleetSummaryRows.map(r => r.izinPct), backgroundColor: '#f1c40f' },
+                                { label: `Genel İzin Ort. (%${overallSummary.izinPct})`, data: fleetSummaryRows.map(() => overallSummary.izinPct), type: 'line', borderColor: '#e74c3c', borderWidth: 3, pointRadius: 0, fill: false }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { title: { display: true, text: activeChartDef.sheetName, color: '#fff', font: { size: 16 } }, legend: { labels: { color: '#e2e8f0' } } },
+                            scales: { x: { ticks: { color: '#ccc' } }, y: { beginAtZero: true, max: 100, ticks: { color: '#ccc', callback: (v) => `%${v}` } } }
+                        }
+                    };
+                } else if (activeTab === 4) {
+                    chartConfig = {
+                        type: 'bar',
+                        data: {
+                            labels,
+                            datasets: [
+                                { label: 'Mesai-Görev-Bekleme (Gün)', data: fleetSummaryRows.map(r => r.avgToplamGorev), backgroundColor: '#9b59b6' },
+                                { label: 'Toplam Gün', data: fleetSummaryRows.map(() => days.length), backgroundColor: '#7f8c8d' },
+                                { label: `Genel Mesai-Görev Ort. (${overallSummary.avgToplamGorev} Gün)`, data: fleetSummaryRows.map(() => overallSummary.avgToplamGorev), type: 'line', borderColor: '#e74c3c', borderWidth: 3, pointRadius: 0, fill: false }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: { title: { display: true, text: activeChartDef.sheetName, color: '#fff', font: { size: 16 } }, legend: { labels: { color: '#e2e8f0' } } },
+                            scales: { x: { ticks: { color: '#ccc' } }, y: { beginAtZero: true, ticks: { color: '#ccc' } } }
+                        }
+                    };
+                } else if (activeChartDef && activeChartDef.fleetKey) {
+                    const activeForAvg = activeUnitRows.filter(r => !r.st.isExcluded);
+                    const avgList = activeForAvg.length > 0 ? activeForAvg : activeUnitRows;
+                    const avgIzinPct = avgList.length > 0 ? Number((avgList.reduce((a, b) => a + b.st.izinPct, 0) / avgList.length).toFixed(1)) : 0;
+                    const avgFmiPct = avgList.length > 0 ? Number((avgList.reduce((a, b) => a + b.fmiPct, 0) / avgList.length).toFixed(1)) : 0;
+
+                    chartConfig = {
+                        type: 'bar',
+                        data: {
+                            labels: activeUnitRows.map(r => r.st.person.fullName),
+                            datasets: [
+                                { label: 'İzin Yüzdesi (%)', data: activeUnitRows.map(r => r.st.izinPct), backgroundColor: '#2980b9' },
+                                { label: 'FMİ Yüzdesi (%)', data: activeUnitRows.map(r => r.fmiPct), backgroundColor: '#16a085' },
+                                { label: `Birim Ort. İzin (%${avgIzinPct})`, data: activeUnitRows.map(() => avgIzinPct), type: 'line', borderColor: '#e74c3c', borderWidth: 3, pointRadius: 0, fill: false },
+                                { label: `Birim Ort. FMİ (%${avgFmiPct})`, data: activeUnitRows.map(() => avgFmiPct), type: 'line', borderColor: '#f39c12', borderWidth: 2, borderDash: [6, 4], pointRadius: 0, fill: false }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            plugins: {
+                                title: { display: true, text: `${activeChartDef.sheetName} - İzin & FMİ Yüzdesi Analizi`, color: '#fff', font: { size: 15 } },
+                                legend: { labels: { color: '#e2e8f0' } }
+                            },
+                            scales: {
+                                x: { ticks: { color: '#ccc', font: { size: 10 } } },
+                                y: { beginAtZero: true, suggestedMax: 100, ticks: { color: '#ccc', callback: (v) => `%${v}` } }
+                            }
+                        }
+                    };
+                }
+
+                chartInstanceRef.current = new window.Chart(ctx, chartConfig);
+
+                return () => {
+                    if (chartInstanceRef.current) {
+                        chartInstanceRef.current.destroy();
+                        chartInstanceRef.current = null;
+                    }
+                };
+            }, [activeTab, fleetSummaryRows, overallSummary, activeUnitRows, activeChartDef, days]);
+
+            return (
+                <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4 animate-fade-in overflow-y-auto">
+                    <div className="bg-forest-900 border border-forest-600 w-full max-w-7xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[95vh]">
+                        <div className="bg-forest-950 px-4 sm:px-6 py-3.5 border-b border-forest-700 flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <h2 className="text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+                                    <LucideIcons.BarChart3 className="text-teal-400" size={22} />
+                                    Web İstatistik Raporu & Grafikler ({dateTitleRange})
+                                </h2>
+                                <p className="text-xs text-forest-300 mt-0.5">
+                                    Sekme adları Excel sayfa adlarıyla birebir aynıdır. Tablodaki değerler değiştiğinde Excel grafikleri de dinamik güncellenir.
+                                </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={onExportExcel}
+                                    className="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-lg border border-emerald-400 transition-colors"
+                                >
+                                    <LucideIcons.FileSpreadsheet size={16} />
+                                    Excel'e Çevir & İndir (.xlsx)
+                                </button>
+                                <button onClick={onClose} className="bg-forest-800 hover:bg-forest-700 p-2 rounded-lg text-white transition-colors">
+                                    <LucideIcons.X size={20} />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="bg-forest-950/80 px-4 py-2.5 border-b border-forest-700 flex flex-wrap gap-1.5 overflow-x-auto">
+                            <button
+                                onClick={() => setActiveTab(0)}
+                                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                                    activeTab === 0
+                                        ? 'bg-amber-600 text-white shadow-lg border border-amber-400'
+                                        : 'bg-forest-900 text-forest-200 hover:bg-forest-800 border border-forest-700'
+                                }`}
+                            >
+                                Genel Özet
+                            </button>
+                            {STAT_CHART_DEFINITIONS.map(tab => (
+                                <button
+                                    key={tab.id}
+                                    onClick={() => setActiveTab(tab.id)}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap ${
+                                        activeTab === tab.id
+                                            ? 'bg-teal-600 text-white shadow-lg border border-teal-400'
+                                            : 'bg-forest-900 text-forest-300 hover:bg-forest-800 border border-forest-700'
+                                    }`}
+                                >
+                                    {tab.sheetName}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="p-4 sm:p-6 overflow-y-auto space-y-5 flex-1 bg-forest-900/90">
+                            {activeTab === 0 ? (
+                                <div className="space-y-6">
+                                    <div className="bg-forest-950/90 rounded-xl border border-forest-700 overflow-hidden">
+                                        <div className="px-4 py-3 border-b border-forest-700 bg-forest-950 flex items-center justify-between">
+                                            <h3 className="text-sm font-bold text-amber-300">
+                                                {dateTitleRange} UÇUŞ EKİPLERİ DURUM ÇİZELGESİ (DÖNEM: {days.length} GÜN)
+                                            </h3>
+                                            <span className="text-[11px] text-forest-400">Satırlara tıklayarak ilgili birimin FMİ analizine gidebilirsiniz</span>
+                                        </div>
+                                        <div className="overflow-x-auto">
+                                            <table className="w-full text-xs text-center border-collapse">
+                                                <thead>
+                                                    <tr className="bg-forest-800/80 text-forest-100 border-b border-forest-700">
+                                                        <th className="p-2 text-left">FİLO</th>
+                                                        <th className="p-2">PLANLI</th>
+                                                        <th className="p-2">PLANSIZ</th>
+                                                        <th className="p-2">BEKLEME</th>
+                                                        <th className="p-2">MESAİ</th>
+                                                        <th className="p-2 bg-forest-700/60">TOPLAM GÖREV</th>
+                                                        <th className="p-2">FMİ</th>
+                                                        <th className="p-2">Yİ</th>
+                                                        <th className="p-2">Gİ/Mİ</th>
+                                                        <th className="p-2">DİĞER</th>
+                                                        <th className="p-2 bg-forest-700/60">TOPLAM İZİN</th>
+                                                        <th className="p-2">GÖREV/İZİN ORANI</th>
+                                                        <th className="p-2 bg-forest-700/60">TOPLAM GÜN</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {fleetSummaryRows.map(r => {
+                                                        const targetTab = STAT_CHART_DEFINITIONS.find(c => c.fleetKey === r.fleetName);
+                                                        return (
+                                                            <tr key={r.fleetName} className="border-b border-forest-800 hover:bg-forest-800/40">
+                                                                <td className="p-2 text-left font-bold">
+                                                                    <button
+                                                                        onClick={() => targetTab && setActiveTab(targetTab.id)}
+                                                                        className="text-teal-300 hover:text-teal-200 underline text-left"
+                                                                    >
+                                                                        {r.fleetName}
+                                                                    </button>
+                                                                </td>
+                                                                <td className="p-2">{r.avgPlanli}</td>
+                                                                <td className="p-2">{r.avgPlansiz}</td>
+                                                                <td className="p-2">{r.avgBekleme}</td>
+                                                                <td className="p-2">{r.avgMesai}</td>
+                                                                <td className="p-2 font-bold bg-forest-800/40 text-emerald-300">{r.avgToplamGorev}</td>
+                                                                <td className="p-2">{r.avgFmi}</td>
+                                                                <td className="p-2">{r.avgYi}</td>
+                                                                <td className="p-2">{r.avgGi}</td>
+                                                                <td className="p-2">{r.avgDiger}</td>
+                                                                <td className="p-2 font-bold bg-forest-800/40 text-amber-300">{r.avgToplamIzin}</td>
+                                                                <td className="p-2 font-semibold">{r.oranText}</td>
+                                                                <td className="p-2 font-bold bg-forest-800/40">{r.totalAll}</td>
+                                                            </tr>
+                                                        );
+                                                    })}
+                                                    <tr className="border-t-2 border-forest-500 bg-forest-800/60 font-bold text-white">
+                                                        <td className="p-2 text-left text-white">GENEL ORTALAMA</td>
+                                                        <td className="p-2">{overallSummary.avgPlanli}</td>
+                                                        <td className="p-2">{overallSummary.avgPlansiz}</td>
+                                                        <td className="p-2">{overallSummary.avgBekleme}</td>
+                                                        <td className="p-2">{overallSummary.avgMesai}</td>
+                                                        <td className="p-2 bg-forest-800/70 text-emerald-300">{overallSummary.avgToplamGorev}</td>
+                                                        <td className="p-2">{overallSummary.avgFmi}</td>
+                                                        <td className="p-2">{overallSummary.avgYi}</td>
+                                                        <td className="p-2">{overallSummary.avgGi}</td>
+                                                        <td className="p-2">{overallSummary.avgDiger}</td>
+                                                        <td className="p-2 bg-forest-800/70 text-amber-300">{overallSummary.avgToplamIzin}</td>
+                                                        <td className="p-2">{overallSummary.oranText}</td>
+                                                        <td className="p-2 bg-forest-800/70">{overallSummary.totalAll}</td>
+                                                    </tr>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
+
+                                    <div className="bg-forest-950/80 p-4 rounded-xl border border-forest-700">
+                                        <h4 className="text-sm font-bold text-teal-300 mb-3">
+                                            GRAFİKLER VE ANALİZLER (Excel Sayfa Adlarıyla Birebir Aynı):
+                                        </h4>
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                            {STAT_CHART_DEFINITIONS.map(c => (
+                                                <button
+                                                    key={c.id}
+                                                    onClick={() => setActiveTab(c.id)}
+                                                    className="text-left px-3 py-2 rounded-lg bg-forest-900 hover:bg-forest-800 border border-forest-700 text-xs sm:text-sm font-semibold text-blue-300 hover:text-blue-200 underline flex items-center justify-between"
+                                                >
+                                                    <span>{c.sheetName}</span>
+                                                    <LucideIcons.ArrowRight size={14} />
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </div>
+                            ) : (
+                                <>
+                                    <div className="bg-forest-950 p-4 sm:p-5 rounded-xl border border-forest-700 shadow-inner relative h-80 sm:h-[400px]">
+                                        <canvas ref={canvasRef}></canvas>
+                                    </div>
+
+                                    {activeTab >= 1 && activeTab <= 4 && (
+                                        <div className="bg-forest-950/90 rounded-xl border border-forest-700 overflow-x-auto">
+                                            <table className="w-full text-xs text-center border-collapse">
+                                                <thead>
+                                                    <tr className="bg-forest-800 text-forest-100 border-b border-forest-700">
+                                                        <th className="p-2 text-left">FİLO / BİRİM</th>
+                                                        <th className="p-2">
+                                                            {activeTab === 1 && 'TOPLAM GÖREV (GÜN)'}
+                                                            {activeTab === 2 && 'TOPLAM İZİN (GÜN)'}
+                                                            {activeTab === 3 && 'GÖREV ORANI (%)'}
+                                                            {activeTab === 4 && 'MESAİ-GÖREV-BEKLEME (GÜN)'}
+                                                        </th>
+                                                        <th className="p-2">
+                                                            {activeTab === 1 && 'TOPLAM İZİN (GÜN)'}
+                                                            {activeTab === 2 && 'DÖNEM HEDEF GÜN'}
+                                                            {activeTab === 3 && 'İZİN ORANI (%)'}
+                                                            {activeTab === 4 && 'TOPLAM GÜN'}
+                                                        </th>
+                                                        <th className="p-2">ÖZET</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {fleetSummaryRows.map(r => (
+                                                        <tr key={r.fleetName} className="border-b border-forest-800">
+                                                            <td className="p-2 text-left font-bold text-white">{r.fleetName}</td>
+                                                            <td className="p-2 font-semibold text-emerald-300">
+                                                                {activeTab === 1 && r.avgToplamGorev}
+                                                                {activeTab === 2 && r.avgToplamIzin}
+                                                                {activeTab === 3 && `%${r.gorevPct}`}
+                                                                {activeTab === 4 && r.avgToplamGorev}
+                                                            </td>
+                                                            <td className="p-2 font-semibold text-amber-300">
+                                                                {activeTab === 1 && r.avgToplamIzin}
+                                                                {activeTab === 2 && days.length}
+                                                                {activeTab === 3 && `%${r.izinPct}`}
+                                                                {activeTab === 4 && days.length}
+                                                            </td>
+                                                            <td className="p-2 text-forest-300">{r.oranText}</td>
+                                                        </tr>
+                                                    ))}
+                                                    <tr className="border-t-2 border-forest-500 bg-forest-800/60 font-bold text-white">
+                                                        <td className="p-2 text-left text-white">GENEL ORTALAMA</td>
+                                                        <td className="p-2 text-emerald-300">
+                                                            {activeTab === 1 && overallSummary.avgToplamGorev}
+                                                            {activeTab === 2 && overallSummary.avgToplamIzin}
+                                                            {activeTab === 3 && `%${overallSummary.gorevPct}`}
+                                                            {activeTab === 4 && overallSummary.avgToplamGorev}
+                                                        </td>
+                                                        <td className="p-2 text-amber-300">
+                                                            {activeTab === 1 && overallSummary.avgToplamIzin}
+                                                            {activeTab === 2 && days.length}
+                                                            {activeTab === 3 && `%${overallSummary.izinPct}`}
+                                                            {activeTab === 4 && days.length}
+                                                        </td>
+                                                        <td className="p-2 text-forest-200">{overallSummary.oranText}</td>
+                                                    </tr>
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+
+                                    {activeChartDef && activeChartDef.fleetKey && (
+                                        <div className="bg-forest-950/90 rounded-xl border border-forest-700 overflow-x-auto">
+                                            <div className="px-4 py-2.5 bg-forest-950 border-b border-forest-700 flex flex-wrap items-center justify-between gap-2">
+                                                <span className="text-xs font-bold text-amber-300">
+                                                    {activeChartDef.fleetKey} Personel Tablosu (ORBİS Hak Edilen FMİ değerini girerseniz hem web grafik hem Excel grafiği anlık oluşur)
+                                                </span>
+                                            </div>
+                                            <table className="w-full text-xs text-center border-collapse">
+                                                <thead>
+                                                    <tr className="bg-forest-800 text-forest-100 border-b border-forest-700">
+                                                        <th className="p-2">SIRA</th>
+                                                        <th className="p-2 text-left">AD SOYADI</th>
+                                                        <th className="p-2">İZİN YÜZDESİ (%)</th>
+                                                        <th className="p-2">KULLANILAN FMİ</th>
+                                                        <th className="p-2 bg-amber-900/40 text-amber-200">HAK EDİLEN FMİ (ORBİS)</th>
+                                                        <th className="p-2 text-teal-300">FMİ YÜZDESİ (%)</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {activeUnitRows.map(row => (
+                                                        <tr key={row.st.person.id} className="border-b border-forest-800 hover:bg-forest-800/40">
+                                                            <td className="p-2 text-forest-400">{row.index}</td>
+                                                            <td className="p-2 text-left font-semibold text-white">
+                                                                {row.st.person.fullName}
+                                                                {row.st.isExcluded && <span className="ml-2 text-[10px] text-red-400">(Ort. Hariç)</span>}
+                                                            </td>
+                                                            <td className="p-2">%{row.st.izinPct}</td>
+                                                            <td className="p-2">{row.st.fmi}</td>
+                                                            <td className="p-1.5 bg-amber-950/20">
+                                                                <input
+                                                                    type="number"
+                                                                    step="0.5"
+                                                                    min="0"
+                                                                    placeholder="ORBİS..."
+                                                                    value={customOrbisFmi[row.st.person.id] ?? ''}
+                                                                    onChange={e => setCustomOrbisFmi && setCustomOrbisFmi(prev => ({ ...prev, [row.st.person.id]: e.target.value }))}
+                                                                    className="w-24 bg-forest-900 border border-amber-500/60 rounded px-2 py-1 text-center text-white text-xs outline-none focus:border-amber-300"
+                                                                />
+                                                            </td>
+                                                            <td className="p-2 font-bold text-teal-300">%{row.fmiPct}</td>
+                                                        </tr>
+                                                    ))}
+                                                    {activeUnitRows.length === 0 && (
+                                                        <tr>
+                                                            <td colSpan="6" className="p-4 text-forest-400">Bu birimde seçili dönem için personel bulunamadı.</td>
+                                                        </tr>
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    )}
+                                </>
+                            )}
+
+                            <div className="bg-forest-950/60 p-3.5 rounded-xl border border-forest-700 text-xs text-forest-300 flex flex-wrap items-center justify-between gap-3">
+                                <span>
+                                    💡 İndirilen Excel dosyasında tüm grafik sayfaları ve her birimin FMİ grafiği gerçek Excel grafiği olarak yerleştirilir; tablodaki herhangi bir değer veya ORBİS "HAK EDİLEN FMİ" hücresi değiştiğinde grafik otomatik güncellenir.
+                                </span>
+                                <Button onClick={onClose} variant="secondary">Kapat</Button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
         const ReportDialog = ({ type, onClose, personnel, attendance, reportUnit, reportSearch, selectedDate }) => {
             const today = selectedDate || getTodayString();
             const todayObj = new Date(today + 'T12:00:00');
@@ -3079,6 +5047,8 @@
             const [reportUnit, setReportUnit] = useState('TÜM BİRİMLER');
             const [reportSearch, setReportSearch] = useState('');
             const [reportModalType, setReportModalType] = useState(null);
+            const [showAnalyticsModal, setShowAnalyticsModal] = useState(false);
+            const [customOrbisFmi, setCustomOrbisFmi] = useState({});
 
             // Statistics Exclusion States
             const [statExcludedPersonIds, setStatExcludedPersonIds] = useState([]);
@@ -4235,7 +6205,10 @@
             const exportExcel = async (isDaily = false) => {
                 setLoading(true);
                 try {
-                    const freshRecs = storageService.getAttendanceSync();
+                    const startDateForFilter = isDaily ? getTodayString() : (dates.start || getTodayString());
+                    const endDateForFilter = isDaily ? getTodayString() : (dates.end || getTodayString());
+                    const freshRecs = await storageService.loadAttendanceRange(startDateForFilter, endDateForFilter);
+                    setAllRecs(freshRecs);
                     const finalPersonnel = await storageService.getPersonnelSync();
                     const unitOrder = ["YÖNETİM", "BELL-429", "C-650", "B-360", "T-70", "AT-802", "TEKNİK EKİP", "YER DESTEK", "İDARİ"];
                     const fUK = (p) => {
@@ -4252,7 +6225,6 @@
                         return "İDARİ";
                     };
                     let targetP = [...finalPersonnel];
-                    const startDateForFilter = isDaily ? getTodayString() : dates.start, endDateForFilter = isDaily ? getTodayString() : dates.end;
                     targetP = targetP.filter(p => !(p.activeUntil && p.activeUntil < startDateForFilter) && !(p.activeFrom && p.activeFrom > endDateForFilter));
 
                     // Unit selection filter
@@ -4495,710 +6467,299 @@
                 } catch(e) { alert("Rapor hatası: " + e); } finally { setLoading(false); }
             };
 
+            const computeStatisticsReportData = useCallback((recsSource, personnelSource) => {
+                const unitOrder = ["BELL-429", "C-650", "B-360", "T-70", "AT-802", "İDARİ"];
+                const fUK = (p) => {
+                    if (p.unit && unitOrder.includes(p.unit)) return p.unit;
+                    if (p.unit === 'İDARİ BİRİM' || p.unit === 'TEKNİK EKİP' || p.unit === 'YER DESTEK') return "İDARİ";
+                    const titleUpper = (p.title || '').toLocaleUpperCase('tr-TR');
+                    if (titleUpper.includes('BELL')) return "BELL-429";
+                    if (titleUpper.includes('C-650')) return "C-650";
+                    if (titleUpper.includes('B-360')) return "B-360";
+                    if (titleUpper.includes('T-70')) return "T-70";
+                    if (titleUpper.includes('AT-802')) return "AT-802";
+                    return "İDARİ";
+                };
+
+                const sDate = dates.start || getTodayString();
+                const eDate = dates.end || getTodayString();
+                const days = getDaysInRange(sDate, eDate);
+
+                const formatTrDate = (dStr) => {
+                    if (!dStr) return { day: '', month: '', year: '', full: '' };
+                    const [y, m, d] = dStr.split('-');
+                    const dateObj = new Date(Number(y), Number(m) - 1, Number(d), 12, 0, 0);
+                    const day = String(Number(d)).padStart(2, '0');
+                    const month = dateObj.toLocaleDateString('tr-TR', { month: 'long' }).toLocaleUpperCase('tr-TR');
+                    return { day, month, year: y, full: `${day} ${month} ${y}` };
+                };
+                const startTr = formatTrDate(sDate);
+                const endTr = formatTrDate(eDate);
+                const dateTitleRange = (startTr.year === endTr.year)
+                    ? `${startTr.day} ${startTr.month} - ${endTr.day} ${endTr.month} ${endTr.year}`
+                    : `${startTr.full} - ${endTr.full}`;
+
+                let targetP = (personnelSource || []).filter(p => {
+                    const nameUpper = (p?.fullName || '').toLocaleUpperCase('tr-TR').trim();
+                    if (nameUpper.includes('MURAT AKMEŞE') || nameUpper.includes('MURAT AKMESE')) return false;
+                    return !(p.activeUntil && p.activeUntil < sDate) && !(p.activeFrom && p.activeFrom > eDate);
+                });
+                targetP = targetP.filter(p => fUK(p) !== 'İDARİ');
+
+                const isBellTasra = (p) => {
+                    const nameUpper = (p.fullName || '').toLocaleUpperCase('tr-TR').trim();
+                    const cityUpper = (p.city || '').toLocaleUpperCase('tr-TR').trim();
+                    if (nameUpper.includes('DURSUN ŞİMŞEK') || nameUpper.includes('DURSUN SIMSEK') ||
+                        nameUpper.includes('ÜMİT NAİLLİOĞLU') || nameUpper.includes('UMIT NAILLIOGLU') ||
+                        nameUpper.includes('(İZMİR)') || nameUpper.includes('(IZMIR)') ||
+                        nameUpper.includes('(ANTALYA)') ||
+                        nameUpper.includes('(MUĞLA)') || nameUpper.includes('(MUGLA)') ||
+                        nameUpper.includes('TAŞRA') || nameUpper.includes('TASRA')) {
+                        return true;
+                    }
+                    if (cityUpper && cityUpper !== 'ANKARA' && cityUpper !== 'MERKEZ') {
+                        return true;
+                    }
+                    const match = nameUpper.match(/\(([^)]+)\)/);
+                    if (match && match[1]) {
+                        const inside = match[1].trim();
+                        if (['İZMİR', 'IZMIR', 'ANTALYA', 'MUĞLA', 'MUGLA', 'ADANA', 'BURSA', 'İSTANBUL', 'ISTANBUL', 'TRABZON'].includes(inside)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+
+                const personStats = targetP.map(p => {
+                    let planliGorev = 0;
+                    let plansizGorev = 0;
+                    let bekleme = 0;
+                    let mesai = 0;
+                    let fmi = 0;
+                    let yi = 0;
+                    let gi = 0;
+                    let diger = 0;
+
+                    days.forEach(d => {
+                        const dStr = normalizeDate(d);
+                        if ((p.activeUntil && dStr > p.activeUntil) || (p.activeFrom && dStr < p.activeFrom)) {
+                            return;
+                        }
+
+                        const r = (recsSource || []).find(x => x.personId === p.id && x.date === dStr && x.status && x.status !== '');
+                        if (!r) {
+                            mesai += 1;
+                            return;
+                        }
+
+                        const st = r.status;
+                        const noteUpper = (r.note || '').toLocaleUpperCase('tr-TR').trim();
+                        const locUpper = (r.dutyLocation || '').toLocaleUpperCase('tr-TR').trim();
+                        const infoNoteUpper = (r.infoNote || r.yoklamaBilgiNotu || '').toLocaleUpperCase('tr-TR').trim();
+                        const fullTextUpper = `${st} ${noteUpper} ${locUpper} ${infoNoteUpper}`;
+
+                        if (
+                            st === 'Bekleme' || st === 'BEKLEME' ||
+                            (st === AttendanceStatus.OTHER && (noteUpper.includes('BEKLEME') || !r.note || r.note.trim() === '')) ||
+                            noteUpper.includes('BEKLEME') ||
+                            locUpper.includes('BEKLEME')
+                        ) {
+                            bekleme += 1;
+                        } else if (
+                            st === 'P.YOK' || st === 'P. YOK' || st === 'PERSONEL YOK' ||
+                            fullTextUpper.includes('P.YOK') ||
+                            fullTextUpper.includes('PERSONEL YOK') ||
+                            fullTextUpper.includes('P-YOK') ||
+                            fullTextUpper.includes('P. YOK')
+                        ) {
+                            diger += 1;
+                        } else if (
+                            fullTextUpper.includes('MUAYENE') ||
+                            fullTextUpper.includes('ÖLÜM') || fullTextUpper.includes('OLUM') ||
+                            fullTextUpper.includes('REFAKAT') ||
+                            fullTextUpper.includes('EVLİLİK') || fullTextUpper.includes('EVLILIK')
+                        ) {
+                            diger += 1;
+                        } else if (
+                            fullTextUpper.includes('OGM') ||
+                            fullTextUpper.includes('SSB') ||
+                            fullTextUpper.includes('TOPLANTI')
+                        ) {
+                            mesai += 1;
+                        } else if (st === AttendanceStatus.DUTY) {
+                            if ((r.dutyType || DutyType.PLANNED) === DutyType.UNPLANNED) {
+                                plansizGorev += 1;
+                            } else {
+                                planliGorev += 1;
+                            }
+                        } else if (st === AttendanceStatus.PRESENT) {
+                            mesai += 1;
+                        } else if (st === AttendanceStatus.PUBLIC_HOLIDAY) {
+                            diger += 1;
+                        } else if (st === AttendanceStatus.LEAVE) {
+                            const lt = r.leaveType;
+                            if (lt === LeaveType.OVERTIME || lt === 'F.M.İ' || lt === 'FMİ' || fullTextUpper.includes('FAZLA MESAİ')) {
+                                fmi += 1;
+                            } else if (lt === LeaveType.HALF_OVERTIME || lt === 'Y.F.M.İ' || lt === 'YFMİ') {
+                                fmi += 0.5;
+                                mesai += 0.5;
+                            } else if (lt === LeaveType.ANNUAL || lt === 'Yİ' || lt === 'Y.İ' || fullTextUpper.includes('YILLIK')) {
+                                yi += 1;
+                            } else if (lt === LeaveType.DAILY || lt === 'G.İ' || lt === 'Gİ') {
+                                gi += 1;
+                            } else if (lt === LeaveType.HALF_DAY || lt === 'Y.G.İ' || lt === 'YGİ') {
+                                gi += 0.5;
+                                mesai += 0.5;
+                            } else if (lt === LeaveType.EXCUSE || lt === 'M.İ' || lt === 'Mİ') {
+                                gi += 1;
+                            } else {
+                                gi += 1;
+                            }
+                        } else if (
+                            st === AttendanceStatus.COURSE ||
+                            st === AttendanceStatus.SICK ||
+                            st === AttendanceStatus.HOSPITAL ||
+                            st === AttendanceStatus.ABSENT ||
+                            st === AttendanceStatus.OTHER
+                        ) {
+                            diger += 1;
+                        } else {
+                            diger += 1;
+                        }
+                    });
+
+                    const toplamGorev = planliGorev + plansizGorev + bekleme + mesai;
+                    const toplamIzin = fmi + yi + gi + diger;
+                    const totalAll = toplamGorev + toplamIzin;
+                    const izinPct = totalAll > 0 ? Math.round((toplamIzin / totalAll) * 100) : 0;
+                    const gorevPct = totalAll > 0 ? (100 - izinPct) : 0;
+                    const oranText = totalAll > 0 ? `${izinPct}% İZİN-%${gorevPct} GÖREV` : '-';
+
+                    const u = fUK(p);
+                    let fleetGroup = u;
+                    if (u === 'BELL-429') {
+                        fleetGroup = isBellTasra(p) ? 'BELL-429 (TAŞRA)' : 'BELL-429 (MERKEZ)';
+                    }
+
+                    return {
+                        person: p,
+                        fleet: u,
+                        fleetGroup,
+                        isTasra: isBellTasra(p),
+                        isExcluded: statExcludedPersonIds.includes(p.id),
+                        planliGorev,
+                        plansizGorev,
+                        bekleme,
+                        mesai,
+                        toplamGorev,
+                        fmi,
+                        yi,
+                        gi,
+                        diger,
+                        toplamIzin,
+                        oranText,
+                        izinPct,
+                        gorevPct
+                    };
+                });
+
+                const getBalancedAverages = (list) => {
+                    if (!list || list.length === 0) {
+                        return {
+                            avgPlanli: 0, avgPlansiz: 0, avgBekleme: 0, avgMesai: 0,
+                            avgToplamGorev: 0,
+                            avgFmi: 0, avgYi: 0, avgGi: 0, avgDiger: 0,
+                            avgToplamIzin: 0,
+                            totalAll: 0
+                        };
+                    }
+                    const count = list.length;
+                    const rawPlanli = list.reduce((acc, c) => acc + c.planliGorev, 0) / count;
+                    const rawPlansiz = list.reduce((acc, c) => acc + c.plansizGorev, 0) / count;
+                    const rawBekleme = list.reduce((acc, c) => acc + c.bekleme, 0) / count;
+                    const rawMesai = list.reduce((acc, c) => acc + c.mesai, 0) / count;
+                    const rawFmi = list.reduce((acc, c) => acc + c.fmi, 0) / count;
+                    const rawYi = list.reduce((acc, c) => acc + c.yi, 0) / count;
+                    const rawGi = list.reduce((acc, c) => acc + c.gi, 0) / count;
+                    const rawDiger = list.reduce((acc, c) => acc + c.diger, 0) / count;
+
+                    const rawValues = [rawPlanli, rawPlansiz, rawBekleme, rawMesai, rawFmi, rawYi, rawGi, rawDiger];
+                    const rawSum = rawValues.reduce((a, b) => a + b, 0);
+                    const targetTotal = Math.round(rawSum);
+
+                    const floors = rawValues.map(v => Math.floor(v));
+                    const floorSum = floors.reduce((a, b) => a + b, 0);
+                    const diff = targetTotal - floorSum;
+
+                    const items = rawValues.map((v, idx) => ({
+                        idx,
+                        frac: v - Math.floor(v)
+                    })).sort((a, b) => b.frac - a.frac || a.idx - b.idx);
+
+                    const rounded = [...floors];
+                    for (let i = 0; i < diff && i < items.length; i++) {
+                        rounded[items[i].idx] += 1;
+                    }
+
+                    const [avgPlanli, avgPlansiz, avgBekleme, avgMesai, avgFmi, avgYi, avgGi, avgDiger] = rounded;
+                    const avgToplamGorev = avgPlanli + avgPlansiz + avgBekleme + avgMesai;
+                    const avgToplamIzin = avgFmi + avgYi + avgGi + avgDiger;
+                    const totalAll = avgToplamGorev + avgToplamIzin;
+
+                    return {
+                        avgPlanli, avgPlansiz, avgBekleme, avgMesai,
+                        avgToplamGorev,
+                        avgFmi, avgYi, avgGi, avgDiger,
+                        avgToplamIzin,
+                        totalAll
+                    };
+                };
+
+                return {
+                    sDate,
+                    eDate,
+                    days,
+                    dateTitleRange,
+                    personStats,
+                    getBalancedAverages,
+                    summaryFleets: REPORT_SUMMARY_FLEETS
+                };
+            }, [dates, statExcludedPersonIds]);
+
+            const liveAnalyticsData = useMemo(() => {
+                return computeStatisticsReportData(allRecs, allPersonnel);
+            }, [computeStatisticsReportData, allRecs, allPersonnel]);
+
             const exportStatisticsExcel = async () => {
                 setLoading(true);
                 try {
-                    const freshRecs = storageService.getAttendanceSync();
+                    const sDateReq = dates.start || getTodayString();
+                    const eDateReq = dates.end || getTodayString();
+                    const freshRecs = await storageService.loadAttendanceRange(sDateReq, eDateReq);
+                    setAllRecs(freshRecs);
                     const finalPersonnel = await storageService.getPersonnelSync();
-                    const unitOrder = ["BELL-429", "C-650", "B-360", "T-70", "AT-802", "İDARİ"];
-                    const fUK = (p) => {
-                        if (p.unit && unitOrder.includes(p.unit)) return p.unit;
-                        if (p.unit === 'İDARİ BİRİM' || p.unit === 'TEKNİK EKİP' || p.unit === 'YER DESTEK') return "İDARİ";
-                        const titleUpper = (p.title || '').toLocaleUpperCase('tr-TR');
-                        if (titleUpper.includes('BELL')) return "BELL-429";
-                        if (titleUpper.includes('C-650')) return "C-650";
-                        if (titleUpper.includes('B-360')) return "B-360";
-                        if (titleUpper.includes('T-70')) return "T-70";
-                        if (titleUpper.includes('AT-802')) return "AT-802";
-                        return "İDARİ";
-                    };
+                    const {
+                        sDate,
+                        eDate,
+                        days,
+                        dateTitleRange,
+                        personStats,
+                        getBalancedAverages,
+                        summaryFleets
+                    } = computeStatisticsReportData(freshRecs, finalPersonnel);
 
-                    const sDate = dates.start || getTodayString();
-                    const eDate = dates.end || getTodayString();
-                    const days = getDaysInRange(sDate, eDate);
-                    const totalPeriodDays = days.length;
-
-                    const formatTrDate = (dStr) => {
-                        if (!dStr) return { day: '', month: '', year: '', full: '' };
-                        const parts = dStr.split('-');
-                        if (parts.length !== 3) return { day: '', month: '', year: '', full: dStr };
-                        const [y, m, d] = parts;
-                        const dateObj = new Date(Number(y), Number(m) - 1, Number(d), 12, 0, 0);
-                        const day = String(Number(d)).padStart(2, '0');
-                        const month = dateObj.toLocaleDateString('tr-TR', { month: 'long' }).toLocaleUpperCase('tr-TR');
-                        return { day, month, year: y, full: `${day}.${m.padStart(2, '0')}.${y}` };
-                    };
-                    const startTr = formatTrDate(sDate);
-                    const endTr = formatTrDate(eDate);
-                    const dateTitleRange = (startTr.year === endTr.year)
-                        ? `${startTr.day} ${startTr.month} - ${endTr.day} ${endTr.month} ${endTr.year}`
-                        : `${startTr.full} - ${endTr.full}`;
-
-                    // Filter active personnel (exclude İDARİ and exclude MURAT AKMEŞE per user request 2)
-                    let targetP = finalPersonnel.filter(p => !(p.activeUntil && p.activeUntil < sDate) && !(p.activeFrom && p.activeFrom > eDate));
-                    targetP = targetP.filter(p => {
-                        if (fUK(p) === 'İDARİ') return false;
-                        const nameUpper = (p.fullName || '').toLocaleUpperCase('tr-TR').trim();
-                        if (nameUpper.includes('MURAT AKMEŞE') || nameUpper.includes('MURAT AKMESE')) return false;
-                        return true;
+                    // Excel dosyasını oluştur ve gerçek OOXML dinamik grafik XML'lerini içine göm
+                    const finalBuffer = await buildStatisticsExcelBuffer({
+                        ExcelJS,
+                        days,
+                        dateTitleRange,
+                        personStats,
+                        getBalancedAverages,
+                        summaryFleets,
+                        customOrbisFmi
                     });
 
-                    // Check if person is BELL-429 TAŞRA (Includes DURSUN ŞİMŞEK, ÜMİT NAİLLİOĞLU per user request 1)
-                    const isBellTasra = (p) => {
-                        const nameUpper = (p.fullName || '').toLocaleUpperCase('tr-TR').trim();
-                        if (nameUpper.includes('DURSUN ŞİMŞEK') || nameUpper.includes('DURSUN SIMSEK') ||
-                            nameUpper.includes('ÜMİT NAİLLİOĞLU') || nameUpper.includes('UMIT NAILLIOGLU') ||
-                            nameUpper.includes('(İZMİR)') || nameUpper.includes('(IZMIR)') ||
-                            nameUpper.includes('(ANTALYA)') ||
-                            nameUpper.includes('(MUĞLA)') || nameUpper.includes('(MUGLA)') ||
-                            nameUpper.includes('SERHAT İVECAN') || nameUpper.includes('SERHAT IVECAN') ||
-                            nameUpper.includes('YÜCEL KIVRAK') || nameUpper.includes('YUCEL KIVRAK') ||
-                            nameUpper.includes('BİLGE ERDOĞAN') || nameUpper.includes('BILGE ERDOGAN') ||
-                            nameUpper.includes('ADEM BİLGİN') || nameUpper.includes('ADEM BILGIN') ||
-                            nameUpper.includes('TAŞRA') || nameUpper.includes('TASRA')) {
-                            return true;
-                        }
-                        const match = nameUpper.match(/\(([^)]+)\)/);
-                        if (match && match[1]) {
-                            const inside = match[1].trim();
-                            if (['İZMİR', 'IZMIR', 'ANTALYA', 'MUĞLA', 'MUGLA', 'ADANA', 'BURSA', 'İSTANBUL', 'ISTANBUL', 'TRABZON'].includes(inside)) {
-                                return true;
-                            }
-                        }
-                        return false;
-                    };
-
-                    // Compute statistics for each person
-                    const personStats = targetP.map(p => {
-                        let planliGorev = 0;
-                        let plansizGorev = 0;
-                        let bekleme = 0;
-                        let mesai = 0;
-                        let fmi = 0;
-                        let yi = 0;
-                        let gi = 0;
-                        let diger = 0;
-
-                        days.forEach(d => {
-                            const dStr = normalizeDate(d);
-                            if ((p.activeUntil && dStr > p.activeUntil) || (p.activeFrom && dStr < p.activeFrom)) {
-                                return;
-                            }
-
-                            const r = freshRecs.find(x => x.personId === p.id && x.date === dStr && x.status && x.status !== '');
-                            if (r) {
-                                const st = r.status;
-                                const noteUpper = (r.note || '').toLocaleUpperCase('tr-TR').trim();
-                                const locUpper = (r.dutyLocation || '').toLocaleUpperCase('tr-TR').trim();
-
-                                if (
-                                    st === 'Bekleme' || st === 'BEKLEME' ||
-                                    (st === AttendanceStatus.OTHER && (noteUpper.includes('BEKLEME') || !r.note || r.note.trim() === '')) ||
-                                    noteUpper.includes('BEKLEME') ||
-                                    locUpper.includes('BEKLEME')
-                                ) {
-                                    bekleme += 1;
-                                } else if (st === AttendanceStatus.DUTY || st === AttendanceStatus.COURSE) {
-                                    if (st === AttendanceStatus.COURSE || (r.dutyLocation && r.dutyLocation.toLocaleUpperCase('tr-TR').includes('KURS'))) {
-                                        diger += 1;
-                                    } else if ((r.dutyType || DutyType.PLANNED) === DutyType.UNPLANNED) {
-                                        plansizGorev += 1;
-                                    } else {
-                                        planliGorev += 1;
-                                    }
-                                } else if (st === AttendanceStatus.PRESENT) {
-                                    mesai += 1;
-                                } else if (st === AttendanceStatus.LEAVE) {
-                                    const lt = r.leaveType || '';
-                                    if (lt === LeaveType.OVERTIME || lt === 'F.M.İ' || lt === 'FMİ') {
-                                        fmi += 1;
-                                    } else if (lt === LeaveType.HALF_OVERTIME || lt === 'Y.F.M.İ' || lt === 'YFMİ') {
-                                        fmi += 0.5;
-                                        mesai += 0.5;
-                                    } else if (lt === LeaveType.ANNUAL || lt === 'Yİ' || lt === 'Y.İ') {
-                                        yi += 1;
-                                    } else if (lt === LeaveType.DAILY || lt === 'G.İ' || lt === 'Gİ') {
-                                        gi += 1;
-                                    } else if (lt === LeaveType.HALF_DAY || lt === 'Y.G.İ' || lt === 'YGİ') {
-                                        gi += 0.5;
-                                        mesai += 0.5;
-                                    } else if (lt === LeaveType.EXCUSE || lt === 'M.İ' || lt === 'Mİ') {
-                                        gi += 1;
-                                    } else if (lt.includes('ÖLÜM') || lt.includes('EVLİLİK') || lt.includes('REFAKATÇİ')) {
-                                        diger += 1;
-                                    } else {
-                                        gi += 1;
-                                    }
-                                } else if (st === AttendanceStatus.PUBLIC_HOLIDAY) {
-                                    diger += 1;
-                                } else if (st === AttendanceStatus.SICK || st === AttendanceStatus.HOSPITAL || st === AttendanceStatus.OTHER || st === AttendanceStatus.ABSENT) {
-                                    diger += 1;
-                                } else {
-                                    mesai += 1;
-                                }
-                            } else {
-                                mesai += 1;
-                            }
-                        });
-
-                        const toplamGorev = planliGorev + plansizGorev + bekleme + mesai;
-                        const toplamIzin = fmi + yi + gi + diger;
-                        const totalAll = toplamGorev + toplamIzin;
-                        const izinPct = totalAll > 0 ? Math.round((toplamIzin / totalAll) * 100) : 0;
-                        const gorevPct = totalAll > 0 ? (100 - izinPct) : 0;
-                        const oranText = totalAll > 0 ? `${izinPct}% İZİN-%${gorevPct} GÖREV` : '-';
-
-                        const u = fUK(p);
-                        let fleetGroup = u;
-                        if (u === 'BELL-429') {
-                            fleetGroup = isBellTasra(p) ? 'BELL-429 (TAŞRA)' : 'BELL-429 (MERKEZ)';
-                        }
-
-                        return {
-                            person: p,
-                            fleet: u,
-                            fleetGroup,
-                            isTasra: isBellTasra(p),
-                            isExcluded: statExcludedPersonIds.includes(p.id),
-                            planliGorev,
-                            plansizGorev,
-                            bekleme,
-                            mesai,
-                            toplamGorev,
-                            fmi,
-                            yi,
-                            gi,
-                            diger,
-                            toplamIzin,
-                            oranText,
-                            izinPct,
-                            gorevPct
-                        };
-                    });
-
-                    // Create Workbook
-                    const workbook = new ExcelJS.Workbook();
-                    workbook.creator = 'OGM Uçuş İşletme';
-                    workbook.created = new Date();
-
-                    const thinBorder = {
-                        top: { style: 'thin', color: { argb: 'FF000000' } },
-                        left: { style: 'thin', color: { argb: 'FF000000' } },
-                        bottom: { style: 'thin', color: { argb: 'FF000000' } },
-                        right: { style: 'thin', color: { argb: 'FF000000' } }
-                    };
-                    const mediumBorder = {
-                        top: { style: 'medium', color: { argb: 'FF000000' } },
-                        left: { style: 'medium', color: { argb: 'FF000000' } },
-                        bottom: { style: 'medium', color: { argb: 'FF000000' } },
-                        right: { style: 'medium', color: { argb: 'FF000000' } }
-                    };
-                    const greyFill = {
-                        type: 'pattern',
-                        pattern: 'solid',
-                        fgColor: { argb: 'FFD9D9D9' }
-                    };
-
-                    // ==========================================
-                    // 1. SAYFA: GENEL ÖZET (Matching Image 2)
-                    // ==========================================
-                    const summarySheet = workbook.addWorksheet('Genel Özet', {
-                        views: [{ showGridLines: true }]
-                    });
-                    summarySheet.columns = [
-                        { key: 'filo', width: 22 },
-                        { key: 'planli', width: 16 },
-                        { key: 'plansiz', width: 16 },
-                        { key: 'bekleme', width: 14 },
-                        { key: 'mesai', width: 14 },
-                        { key: 'toplamGorev', width: 14 },
-                        { key: 'fmi', width: 12 },
-                        { key: 'yi', width: 12 },
-                        { key: 'gimi', width: 12 },
-                        { key: 'diger', width: 12 },
-                        { key: 'toplamIzin', width: 14 },
-                        { key: 'oran', width: 24 },
-                        { key: 'toplamGun', width: 14 },
-                        { key: 'durumAciklama', width: 95 }
-                    ];
-
-                    // Row 1: Title (Red bold font)
-                    summarySheet.getRow(1).height = 32;
-                    summarySheet.mergeCells('A1:N1');
-                    const titleCell = summarySheet.getCell('A1');
-                    titleCell.value = `${dateTitleRange} UÇUŞ EKİPLERİ DURUM ÇİZELGESİ (DÖNEM: ${totalPeriodDays} GÜN)`;
-                    titleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFC00000' } };
-                    titleCell.alignment = { horizontal: 'center', vertical: 'middle' };
-                    for (let c = 1; c <= 14; c++) {
-                        summarySheet.getRow(1).getCell(c).border = mediumBorder;
-                    }
-
-                    // Row 2: Group Headers
-                    summarySheet.getRow(2).height = 22;
-                    summarySheet.mergeCells('B2:F2');
-                    const gorevGroupCell = summarySheet.getCell('B2');
-                    gorevGroupCell.value = 'MESAİ-GÖREV-BEKLEME';
-                    gorevGroupCell.font = { name: 'Calibri', size: 11, bold: true };
-                    gorevGroupCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-                    summarySheet.mergeCells('G2:K2');
-                    const izinGroupCell = summarySheet.getCell('G2');
-                    izinGroupCell.value = 'İZİN VE DİĞER DURUMLAR';
-                    izinGroupCell.font = { name: 'Calibri', size: 11, bold: true };
-                    izinGroupCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-                    summarySheet.mergeCells('L2:N2');
-                    const evalGroupCell = summarySheet.getCell('L2');
-                    evalGroupCell.value = 'GENEL DEĞERLENDİRME VE TOPLAM GÜN';
-                    evalGroupCell.font = { name: 'Calibri', size: 11, bold: true };
-                    evalGroupCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-                    for (let c = 1; c <= 14; c++) {
-                        summarySheet.getRow(2).getCell(c).border = thinBorder;
-                    }
-
-                    // Row 3: Sub Headers
-                    summarySheet.getRow(3).height = 24;
-                    const headersSummary = [
-                        'FİLO', 'PLANLI GÖREV', 'PLANSIZ GÖREV', 'BEKLEME', 'MESAİ', 'TOPLAM',
-                        'FMİ', 'Yİ', 'Gİ/Mİ', 'DİĞER', 'TOPLAM', 'GÖREV/İZİN ORANI', 'TOPLAM GÜN', 'DURUM / AÇIKLAMA'
-                    ];
-                    headersSummary.forEach((h, idx) => {
-                        const cell = summarySheet.getRow(3).getCell(idx + 1);
-                        cell.value = h;
-                        cell.font = { name: 'Calibri', size: 10, bold: true };
-                        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-                        cell.border = thinBorder;
-                        if (idx + 1 === 6 || idx + 1 === 11) {
-                            cell.fill = greyFill;
-                        }
-                    });
-
-                    // Balanced Rounding Helper (Hamilton / Largest Remainder Method)
-                    const getBalancedAverages = (list, periodDays) => {
-                        const count = list.length;
-                        if (count === 0) {
-                            return {
-                                avgPlanli: 0, avgPlansiz: 0, avgBekleme: 0, avgMesai: 0,
-                                avgToplamGorev: 0, avgFmi: 0, avgYi: 0, avgGi: 0, avgDiger: 0,
-                                avgToplamIzin: 0, avgToplamGun: 0, oranText: '', durumAciklama: `Tam Dönem (${periodDays} Gün)`, isWarning: false
-                            };
-                        }
-
-                        const colKeys = ['planliGorev', 'plansizGorev', 'bekleme', 'mesai', 'fmi', 'yi', 'gi', 'diger'];
-                        const priority = { mesai: 10, planliGorev: 9, bekleme: 8, fmi: 7, yi: 6, gi: 5, diger: 4, plansizGorev: 3 };
-
-                        const rawSums = {};
-                        colKeys.forEach(k => {
-                            rawSums[k] = list.reduce((acc, c) => acc + (c[k] || 0), 0);
-                        });
-
-                        const rawAvgs = {};
-                        colKeys.forEach(k => {
-                            rawAvgs[k] = rawSums[k] / count;
-                        });
-
-                        const totalRawSum = Object.values(rawAvgs).reduce((a, b) => a + b, 0);
-                        const targetSum = Math.round(totalRawSum);
-
-                        const floors = {};
-                        const remainders = {};
-                        let floorSum = 0;
-
-                        colKeys.forEach(k => {
-                            floors[k] = Math.floor(rawAvgs[k]);
-                            remainders[k] = rawAvgs[k] - floors[k];
-                            floorSum += floors[k];
-                        });
-
-                        let kNeeded = targetSum - floorSum;
-
-                        const items = colKeys.map(k => ({
-                            key: k,
-                            rem: remainders[k],
-                            prio: priority[k] || 0
-                        }));
-
-                        items.sort((a, b) => {
-                            if (Math.abs(b.rem - a.rem) > 1e-6) {
-                                return b.rem - a.rem;
-                            }
-                            return b.prio - a.prio;
-                        });
-
-                        const result = { ...floors };
-                        for (let i = 0; i < items.length; i++) {
-                            if (kNeeded > 0 && items[i].rem > 1e-6) {
-                                result[items[i].key] += 1;
-                                kNeeded--;
-                            }
-                        }
-
-                        while (kNeeded > 0) {
-                            result[items[0].key] += 1;
-                            kNeeded--;
-                        }
-
-                        const avgPlanli = result.planliGorev;
-                        const avgPlansiz = result.plansizGorev;
-                        const avgBekleme = result.bekleme;
-                        const avgMesai = result.mesai;
-                        const avgFmi = result.fmi;
-                        const avgYi = result.yi;
-                        const avgGi = result.gi;
-                        const avgDiger = result.diger;
-
-                        const avgToplamGorev = avgPlanli + avgPlansiz + avgBekleme + avgMesai;
-                        const avgToplamIzin = avgFmi + avgYi + avgGi + avgDiger;
-                        const avgToplamGun = avgToplamGorev + avgToplamIzin;
-
-                        const totalAll = avgToplamGun;
-                        const izinPct = totalAll > 0 ? Math.round((avgToplamIzin / totalAll) * 100) : 0;
-                        const gorevPct = totalAll > 0 ? (100 - izinPct) : 0;
-                        const oranText = totalAll > 0 ? `${izinPct}% İZİN-%${gorevPct} GÖREV` : '';
-
-                        let durumAciklama = `Tam Dönem (${periodDays} Gün)`;
-                        let isWarning = false;
-                        if (avgToplamGun < periodDays) {
-                            durumAciklama = `* Dönem içi katılan/ayrılan var (Ort. Gün: ${avgToplamGun} / Hedef: ${periodDays})`;
-                            isWarning = true;
-                        }
-
-                        return {
-                            avgPlanli, avgPlansiz, avgBekleme, avgMesai,
-                            avgToplamGorev, avgFmi, avgYi, avgGi, avgDiger,
-                            avgToplamIzin, avgToplamGun, oranText, durumAciklama, isWarning
-                        };
-                    };
-
-                    // Fleets in order from Image 2
-                    const summaryFleets = ['AT-802', 'T-70', 'BELL-429 (MERKEZ)', 'BELL-429 (TAŞRA)', 'B-360', 'C-650'];
-
-                    summaryFleets.forEach((fleetName, fIdx) => {
-                        // Exclude personnel chosen for exclusion from average calculation
-                        const activeList = personStats.filter(st => st.fleetGroup === fleetName && !st.isExcluded);
-                        const allList = personStats.filter(st => st.fleetGroup === fleetName);
-                        const list = activeList.length > 0 ? activeList : allList;
-
-                        const {
-                            avgPlanli, avgPlansiz, avgBekleme, avgMesai,
-                            avgToplamGorev, avgFmi, avgYi, avgGi, avgDiger,
-                            avgToplamIzin, avgToplamGun, oranText, durumAciklama, isWarning
-                        } = getBalancedAverages(list, totalPeriodDays);
-
-                        const rowNumber = 4 + fIdx;
-                        const row = summarySheet.getRow(rowNumber);
-                        row.height = 22;
-                        row.getCell(1).value = fleetName;
-                        row.getCell(1).font = { name: 'Calibri', size: 10, bold: true };
-                        row.getCell(1).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-
-                        const values = [
-                            avgPlanli, avgPlansiz, avgBekleme, avgMesai, avgToplamGorev,
-                            avgFmi, avgYi, avgGi, avgDiger, avgToplamIzin,
-                            oranText, avgToplamGun, durumAciklama
-                        ];
-                        values.forEach((v, vIdx) => {
-                            const colIdx = vIdx + 2;
-                            const cell = row.getCell(colIdx);
-                            cell.value = v;
-                            cell.font = { 
-                                name: 'Calibri', 
-                                size: 10, 
-                                bold: (colIdx === 6 || colIdx === 11 || colIdx === 13 || (colIdx === 14 && isWarning)),
-                                italic: (colIdx === 14 && isWarning),
-                                color: (colIdx === 14 && isWarning) ? { argb: 'FFC00000' } : { argb: 'FF000000' }
-                            };
-                            cell.alignment = { horizontal: colIdx === 14 ? 'left' : 'center', vertical: 'middle' };
-                            if (colIdx === 6 || colIdx === 11) {
-                                cell.fill = greyFill;
-                            }
-                        });
-
-                        for (let c = 1; c <= 14; c++) {
-                            row.getCell(c).border = thinBorder;
-                        }
-                    });
-
-                    // Red note row if any personnel are excluded from stats
-                    let lastSummaryRowIdx = 4 + summaryFleets.length;
-                    const overallExcluded = personStats.filter(st => st.isExcluded);
-                    if (overallExcluded.length > 0) {
-                        lastSummaryRowIdx++;
-                        summarySheet.mergeCells(`A${lastSummaryRowIdx}:N${lastSummaryRowIdx}`);
-                        const noteCell = summarySheet.getCell(`A${lastSummaryRowIdx}`);
-                        const excludedStr = overallExcluded.map(st => `${st.person.fullName} (${st.fleetGroup})`).join(', ');
-                        noteCell.value = `* NOT: ${excludedStr} birim ortalamasına dahil edilmemiştir.`;
-                        noteCell.font = { name: 'Calibri', size: 10, bold: true, italic: true, color: { argb: 'FFFF0000' } };
-                        noteCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-                        summarySheet.getRow(lastSummaryRowIdx).height = 24;
-                    }
-
-                    // Explanatory Information Section below Genel Özet (Matching Image 1)
-                    lastSummaryRowIdx += 2;
-                    summarySheet.mergeCells(`A${lastSummaryRowIdx}:N${lastSummaryRowIdx}`);
-                    const infoTitleCell = summarySheet.getCell(`A${lastSummaryRowIdx}`);
-                    infoTitleCell.value = 'BİLGİLENDİRME: Bu rapor Yoklama Takip Sisteminden alınan veriler ile otomatik oluşturulmuştur.';
-                    infoTitleCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF0070C0' } };
-                    infoTitleCell.alignment = { horizontal: 'left', vertical: 'middle' };
-                    summarySheet.getRow(lastSummaryRowIdx).height = 24;
-                    lastSummaryRowIdx++;
-
-                    const explanations = [
-                        '• PLANLI GÖREV: Yoklama Takip Sisteminde görev türü Planlı olarak girilen görev günleri.',
-                        '• PLANSIZ GÖREV: Yoklama Takip Sisteminde görev türü Plansız (Acil/Yangın/Sondaj vb.) olarak girilen görev günleri.',
-                        '• BEKLEME: Yoklama durumu veya açıklamasında Bekleme kaydı olan günler.',
-                        '• MESAİ: Normal mesai (X), görevsel toplantılar (D-OGM, D-SSB TOPLANTI) ile yarım izinlerin mesai payları.',
-                        '• FMİ / Yİ / Gİ/Mİ: Fazla Mesai İzinleri (FMİ), Yıllık İzinler (Yİ), Günlük İzin (G.İ) ve Mazeret İzinleri (M.İ).',
-                        '• DİĞER: İdari İzin (Resmi Tatil, Bayram vb.), D-Muayene (Hastane), Ölüm İzni, Evlilik İzni, Refakatçi İzni, P.Yok (Personel Yok), Kurs, Rapor, Hastane ve Yok günleri.',
-                        `• TOPLAM GÜN: Personelin aktif çalıştığı dönemin (Mesai-Görev-Bekleme + İzin ve Diğer) toplam gün sayısıdır (Seçilen Dönem Hedefi: ${totalPeriodDays} Gün).`
-                    ];
-
-                    explanations.forEach(exp => {
-                        summarySheet.mergeCells(`A${lastSummaryRowIdx}:N${lastSummaryRowIdx}`);
-                        const expCell = summarySheet.getCell(`A${lastSummaryRowIdx}`);
-                        expCell.value = exp;
-                        expCell.font = { name: 'Calibri', size: 9.5, italic: true };
-                        expCell.alignment = { horizontal: 'left', vertical: 'middle' };
-                        summarySheet.getRow(lastSummaryRowIdx).height = 20;
-                        lastSummaryRowIdx++;
-                    });
-
-                    // ==========================================
-                    // 2. FİLO BAZLI AYRI SAYFALAR (BELL-429, AT-802, T-70, B-360, C-650)
-                    // ==========================================
-                    const fleetSheets = ['BELL-429', 'AT-802', 'T-70', 'B-360', 'C-650'];
-
-                    fleetSheets.forEach(fleetKey => {
-                        const fleetPersonStats = personStats.filter(st => st.fleet === fleetKey);
-                        const sheet = workbook.addWorksheet(fleetKey, {
-                            views: [{ showGridLines: true }]
-                        });
-
-                        sheet.columns = [
-                            { key: 'sira', width: 8 },
-                            { key: 'ad', width: 32 },
-                            { key: 'unvan', width: 24 },
-                            { key: 'planli', width: 16 },
-                            { key: 'plansiz', width: 16 },
-                            { key: 'bekleme', width: 14 },
-                            { key: 'mesai', width: 14 },
-                            { key: 'toplamGorev', width: 14 },
-                            { key: 'fmi', width: 12 },
-                            { key: 'yi', width: 12 },
-                            { key: 'gimi', width: 12 },
-                            { key: 'diger', width: 12 },
-                            { key: 'toplamIzin', width: 14 },
-                            { key: 'oran', width: 24 },
-                            { key: 'toplamGun', width: 14 },
-                            { key: 'durumAciklama', width: 95 }
-                        ];
-
-                        // Row 1: Title (Red bold font)
-                        sheet.getRow(1).height = 30;
-                        sheet.mergeCells('A1:P1');
-                        const fTitle = sheet.getCell('A1');
-                        fTitle.value = `${dateTitleRange} ${fleetKey} FİLOSU PERSONEL DURUM ÇİZELGESİ (DÖNEM: ${totalPeriodDays} GÜN)`;
-                        fTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FFC00000' } };
-                        fTitle.alignment = { horizontal: 'center', vertical: 'middle' };
-                        for (let c = 1; c <= 16; c++) {
-                            sheet.getRow(1).getCell(c).border = mediumBorder;
-                        }
-
-                        // Row 2: Group Header
-                        sheet.getRow(2).height = 22;
-                        sheet.mergeCells('D2:H2');
-                        const fGorevCell = sheet.getCell('D2');
-                        fGorevCell.value = 'MESAİ-GÖREV-BEKLEME';
-                        fGorevCell.font = { name: 'Calibri', size: 11, bold: true };
-                        fGorevCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-                        sheet.mergeCells('I2:M2');
-                        const fIzinCell = sheet.getCell('I2');
-                        fIzinCell.value = 'İZİN VE DİĞER DURUMLAR';
-                        fIzinCell.font = { name: 'Calibri', size: 11, bold: true };
-                        fIzinCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-                        sheet.mergeCells('N2:P2');
-                        const fEvalCell = sheet.getCell('N2');
-                        fEvalCell.value = 'GENEL DEĞERLENDİRME VE TOPLAM GÜN';
-                        fEvalCell.font = { name: 'Calibri', size: 11, bold: true };
-                        fEvalCell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-                        for (let c = 1; c <= 16; c++) {
-                            sheet.getRow(2).getCell(c).border = thinBorder;
-                        }
-
-                        // Row 3: Column Headers
-                        sheet.getRow(3).height = 24;
-                        const fHeaders = [
-                            'SIRA', 'AD SOYADI', 'UNVAN',
-                            'PLANLI GÖREV', 'PLANSIZ GÖREV', 'BEKLEME', 'MESAİ', 'TOPLAM',
-                            'FMİ', 'Yİ', 'Gİ/Mİ', 'DİĞER', 'TOPLAM', 'GÖREV/İZİN ORANI', 'TOPLAM GÜN', 'DURUM / AÇIKLAMA'
-                        ];
-                        fHeaders.forEach((h, idx) => {
-                            const cell = sheet.getRow(3).getCell(idx + 1);
-                            cell.value = h;
-                            cell.font = { name: 'Calibri', size: 10, bold: true };
-                            cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-                            cell.border = thinBorder;
-                            if (idx + 1 === 8 || idx + 1 === 13) {
-                                cell.fill = greyFill;
-                            }
-                        });
-
-                        let currentRow = 4;
-
-                        const renderPersonnelRows = (list, groupTitle = null) => {
-                            if (groupTitle) {
-                                sheet.mergeCells(`A${currentRow}:P${currentRow}`);
-                                const gCell = sheet.getCell(`A${currentRow}`);
-                                gCell.value = groupTitle;
-                                gCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
-                                gCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF2D6A4F' } };
-                                gCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-                                sheet.getRow(currentRow).height = 22;
-                                for (let c = 1; c <= 16; c++) {
-                                    sheet.getRow(currentRow).getCell(c).border = thinBorder;
-                                }
-                                currentRow++;
-                            }
-
-                            const visibleList = list.filter(st => !st.isExcluded);
-                            visibleList.forEach((st, idx) => {
-                                const p = st.person;
-                                const row = sheet.getRow(currentRow);
-                                row.height = 20;
-
-                                const totalGun = st.toplamGorev + st.toplamIzin;
-                                let durumAciklama = `Tam Dönem (${totalPeriodDays} Gün)`;
-                                let isSpecialNote = false;
-
-                                if (st.isExcluded) {
-                                    durumAciklama = '* Ortalama Hesabına Dahil Edilmemiştir';
-                                    isSpecialNote = true;
-                                } else if (p.activeUntil && normalizeDate(p.activeUntil) <= eDate) {
-                                    durumAciklama = `* Dönem İçi Ayrılan Personel (${totalGun} / ${totalPeriodDays} Gün) (İLİŞİĞİ KESİLME TARİHİ: ${formatTrDate(p.activeUntil).full})`;
-                                    isSpecialNote = true;
-                                } else if (p.activeFrom && normalizeDate(p.activeFrom) > sDate) {
-                                    durumAciklama = `* Dönem İçi Katılan Personel (${totalGun} / ${totalPeriodDays} Gün) (BAŞLAMA TARİHİ: ${formatTrDate(p.activeFrom).full})`;
-                                    isSpecialNote = true;
-                                }
-
-                                row.getCell(1).value = idx + 1;
-                                row.getCell(2).value = p.fullName || '';
-                                row.getCell(3).value = getDisplayTitle(p.title, p.role);
-                                row.getCell(4).value = st.planliGorev;
-                                row.getCell(5).value = st.plansizGorev;
-                                row.getCell(6).value = st.bekleme;
-                                row.getCell(7).value = st.mesai;
-                                row.getCell(8).value = st.toplamGorev;
-                                row.getCell(9).value = st.fmi;
-                                row.getCell(10).value = st.yi;
-                                row.getCell(11).value = st.gi;
-                                row.getCell(12).value = st.diger;
-                                row.getCell(13).value = st.toplamIzin;
-                                row.getCell(14).value = st.oranText;
-                                row.getCell(15).value = totalGun;
-                                row.getCell(16).value = durumAciklama;
-
-                                row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
-                                row.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-                                row.getCell(3).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-
-                                for (let c = 4; c <= 16; c++) {
-                                    row.getCell(c).alignment = { horizontal: c === 16 ? 'left' : 'center', vertical: 'middle' };
-                                    if (c === 8 || c === 13 || c === 15) {
-                                        row.getCell(c).font = { name: 'Calibri', size: 10, bold: true };
-                                        if (c === 8 || c === 13) row.getCell(c).fill = greyFill;
-                                    }
-                                    if (c === 16 && isSpecialNote) {
-                                        row.getCell(c).font = { name: 'Calibri', size: 9.5, bold: true, italic: true, color: { argb: 'FFC00000' } };
-                                    }
-                                }
-
-                                for (let c = 1; c <= 16; c++) {
-                                    row.getCell(c).border = thinBorder;
-                                }
-                                currentRow++;
-                            });
-                        };
-
-                        if (fleetKey === 'BELL-429') {
-                            const merkezList = fleetPersonStats.filter(st => !st.isTasra);
-                            const tasraList = fleetPersonStats.filter(st => st.isTasra);
-
-                            merkezList.sort((a, b) => (a.person.rank || 999) - (b.person.rank || 999));
-                            tasraList.sort((a, b) => (a.person.rank || 999) - (b.person.rank || 999));
-
-                            renderPersonnelRows(merkezList, 'BELL-429 (MERKEZ)');
-                            renderPersonnelRows(tasraList, 'BELL-429 (TAŞRA)');
-                        } else {
-                            fleetPersonStats.sort((a, b) => (a.person.rank || 999) - (b.person.rank || 999));
-                            renderPersonnelRows(fleetPersonStats, null);
-                        }
-
-                        // Bottom Average Row for Fleet
-                        if (fleetPersonStats.length > 0) {
-                            const activeForAvg = fleetPersonStats.filter(st => !st.isExcluded);
-                            const listForAvg = activeForAvg.length > 0 ? activeForAvg : fleetPersonStats;
-
-                            const {
-                                avgPlanli, avgPlansiz, avgBekleme, avgMesai,
-                                avgToplamGorev, avgFmi, avgYi, avgGi, avgDiger,
-                                avgToplamIzin, avgToplamGun, oranText, durumAciklama: durumAciklamaAvg, isWarning: isWarnAvg
-                            } = getBalancedAverages(listForAvg, totalPeriodDays);
-
-                            const avgRow = sheet.getRow(currentRow);
-                            avgRow.height = 22;
-                            sheet.mergeCells(`A${currentRow}:C${currentRow}`);
-                            const avgLabel = sheet.getCell(`A${currentRow}`);
-                            avgLabel.value = `${fleetKey} FİLO ORTALAMASI`;
-                            avgLabel.font = { name: 'Calibri', size: 10, bold: true };
-                            avgLabel.alignment = { horizontal: 'center', vertical: 'middle' };
-
-                            const avgValues = [
-                                avgPlanli, avgPlansiz, avgBekleme, avgMesai, avgToplamGorev,
-                                avgFmi, avgYi, avgGi, avgDiger, avgToplamIzin,
-                                oranText, avgToplamGun, durumAciklamaAvg
-                            ];
-                            avgValues.forEach((v, vIdx) => {
-                                const cell = avgRow.getCell(vIdx + 4);
-                                cell.value = v;
-                                cell.font = { 
-                                    name: 'Calibri', 
-                                    size: 10, 
-                                    bold: true,
-                                    italic: (vIdx + 4 === 16 && isWarnAvg),
-                                    color: (vIdx + 4 === 16 && isWarnAvg) ? { argb: 'FFC00000' } : { argb: 'FF000000' }
-                                };
-                                cell.alignment = { horizontal: (vIdx + 4 === 16) ? 'left' : 'center', vertical: 'middle' };
-                            });
-
-                            for (let c = 1; c <= 16; c++) {
-                                avgRow.getCell(c).border = thinBorder;
-                                avgRow.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
-                            }
-                            currentRow++;
-                        }
-
-                        // KULLANICI KURALI: Tablo altına kırmızı yazı ile "* NOT: [Kişi] birim ortalamasına dahil edilmemiştir." yazılır
-                        const fleetExcluded = fleetPersonStats.filter(st => st.isExcluded);
-                        if (fleetExcluded.length > 0) {
-                            const noteRowIdx = currentRow + 1;
-                            sheet.mergeCells(`A${noteRowIdx}:P${noteRowIdx}`);
-                            const noteCell = sheet.getCell(`A${noteRowIdx}`);
-                            const excludedNames = fleetExcluded.map(st => st.person.fullName).join(', ');
-                            noteCell.value = `* NOT: ${excludedNames} birim ortalamasına dahil edilmemiştir.`;
-                            noteCell.font = { name: 'Calibri', size: 10, bold: true, italic: true, color: { argb: 'FFFF0000' } }; // KIRMIZI YAZI
-                            noteCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-                            sheet.getRow(noteRowIdx).height = 24;
-                        }
-                    });
-
-                    // Download File
-                    const buffer = await workbook.xlsx.writeBuffer();
-                    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+                    const blob = new Blob([finalBuffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
                     const link = document.createElement('a');
                     link.href = URL.createObjectURL(blob);
                     link.download = `Istatistik_Raporu_${sDate}_${eDate}.xlsx`;
@@ -5208,7 +6769,8 @@
                     URL.revokeObjectURL(link.href);
                 } catch (e) {
                     console.error("İstatistik raporu hatası:", e);
-                    alert("İstatistik raporu oluşturulurken hata meydana geldi: " + (e.message || e));
+                    setSaveVerifiedMsg("İstatistik raporu hatası: " + (e.message || e));
+                    alert("İstatistik raporu oluşturulurken hata oluştu: " + (e.message || e));
                 } finally {
                     setLoading(false);
                 }
@@ -5679,7 +7241,7 @@
                         </div>
 
                         <div className="bg-forest-900 p-2.5 rounded-xl border border-forest-800 space-y-2">
-                            <span className="text-xs font-bold text-forest-300 block">Excel Rapor İndir</span>
+                            <span className="text-xs font-bold text-forest-300 block">Excel Rapor & Web Grafikler</span>
                             <div className="flex gap-2">
                                 <button 
                                     onClick={() => exportExcel(true)} 
@@ -5698,6 +7260,31 @@
                                     className="flex-1 bg-emerald-600 active:bg-emerald-700 text-white text-xs font-bold py-2 rounded-lg shadow disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none"
                                 >
                                     Aralıklı Rapor
+                                </button>
+                            </div>
+                            <div className="flex gap-2">
+                                <button 
+                                    onClick={async () => {
+                                        setLoading(true);
+                                        try {
+                                            const freshRecs = await storageService.loadAttendanceRange(dates.start || getTodayString(), dates.end || getTodayString());
+                                            setAllRecs(freshRecs);
+                                        } finally {
+                                            setLoading(false);
+                                            setShowAnalyticsModal(true);
+                                        }
+                                    }} 
+                                    disabled={isLiveSyncing || isUnitsLoading}
+                                    className="flex-1 bg-teal-600 active:bg-teal-700 text-white text-xs font-bold py-2 rounded-lg shadow disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none"
+                                >
+                                    📊 Web Grafikler
+                                </button>
+                                <button 
+                                    onClick={exportStatisticsExcel} 
+                                    disabled={isLiveSyncing || isUnitsLoading}
+                                    className="flex-1 bg-indigo-600 active:bg-indigo-700 text-white text-xs font-bold py-2 rounded-lg shadow disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none"
+                                >
+                                    📈 İstatistik (.xlsx)
                                 </button>
                             </div>
                         </div>
@@ -5775,6 +7362,22 @@
                                 reportUnit={reportUnit}
                                 reportSearch={reportSearch}
                                 selectedDate={dates.start}
+                            />
+                        )}
+
+                        {showAnalyticsModal && (
+                            <AnalyticsDashboardModal
+                                onClose={() => setShowAnalyticsModal(false)}
+                                sDate={liveAnalyticsData.sDate}
+                                eDate={liveAnalyticsData.eDate}
+                                dateTitleRange={liveAnalyticsData.dateTitleRange}
+                                days={liveAnalyticsData.days}
+                                personStats={liveAnalyticsData.personStats}
+                                summaryFleets={liveAnalyticsData.summaryFleets}
+                                getBalancedAverages={liveAnalyticsData.getBalancedAverages}
+                                customOrbisFmi={customOrbisFmi}
+                                setCustomOrbisFmi={setCustomOrbisFmi}
+                                onExportExcel={exportStatisticsExcel}
                             />
                         )}
                     </div>
@@ -5869,7 +7472,7 @@
                                     <div><label className="text-xs text-forest-400 block mb-1">Bitiş</label><input type="date" value={dates.end} onChange={e => { setDates({ ...dates, end: e.target.value }); setIsReportReady(false) }} className="bg-forest-950 border border-forest-600 text-white rounded p-2 text-sm" /></div>
                                     <Button onClick={() => exportExcel(false)} variant="success">Rapor İndir (EXCEL)</Button>
                                     <div className="h-8 w-px bg-forest-600 mx-2 hidden md:block"></div>
-                                    <Button onClick={exportStatisticsExcel} className="bg-blue-600 hover:bg-blue-500 flex items-center gap-1.5 shadow-md"><FileText size={16} /> İstatistik Raporu İndir</Button>
+                                    <Button onClick={exportStatisticsExcel} className="bg-blue-600 hover:bg-blue-500 flex items-center gap-1.5 shadow-md"><FileText size={16} /> İstatistik Raporu İndir (Grafikli Excel)</Button>
                                 </div>
 
                                 {/* İstatistiğe Dahil Edilmeyecekler (Ortalama Dışı) Bölümü */}
@@ -5944,7 +7547,11 @@
                                             />
                                             <datalist id="stat-exclude-personnel-list">
                                                 {allPersonnel
-                                                    .filter(p => !statExcludedPersonIds.includes(p.id) && (p.unit || '').toLocaleUpperCase('tr-TR') !== 'İDARİ')
+                                                    .filter(p => {
+                                                        const nUp = (p.fullName || '').toLocaleUpperCase('tr-TR');
+                                                        if (nUp.includes('MURAT AKMEŞE') || nUp.includes('MURAT AKMESE')) return false;
+                                                        return !statExcludedPersonIds.includes(p.id) && (p.unit || '').toLocaleUpperCase('tr-TR') !== 'İDARİ';
+                                                    })
                                                     .map(p => (
                                                         <option key={p.id} value={`${p.fullName} (${p.unit || ''})`} />
                                                     ))}
@@ -6005,6 +7612,22 @@
                             reportUnit={reportUnit}
                             reportSearch={reportSearch}
                             selectedDate={dates.start}
+                        />
+                    )}
+
+                    {showAnalyticsModal && (
+                        <AnalyticsDashboardModal
+                            onClose={() => setShowAnalyticsModal(false)}
+                            sDate={liveAnalyticsData.sDate}
+                            eDate={liveAnalyticsData.eDate}
+                            dateTitleRange={liveAnalyticsData.dateTitleRange}
+                            days={liveAnalyticsData.days}
+                            personStats={liveAnalyticsData.personStats}
+                            summaryFleets={liveAnalyticsData.summaryFleets}
+                            getBalancedAverages={liveAnalyticsData.getBalancedAverages}
+                            customOrbisFmi={customOrbisFmi}
+                            setCustomOrbisFmi={setCustomOrbisFmi}
+                            onExportExcel={exportStatisticsExcel}
                         />
                     )}
                 </div>
