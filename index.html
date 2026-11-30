@@ -88,18 +88,96 @@
             { id: 4, key: 'chart4', sheetName: '4-Mesai Görev Bekleme Ort', fleetKey: null },
             { id: 5, key: 'chart5', sheetName: '5-Planlı Plansız Görev Ort', fleetKey: null },
             { id: 6, key: 'chart6', sheetName: '6-Dış Görev Birim Analizi', fleetKey: null },
-            { id: 7, key: 'AT-802', sheetName: '7-AT-802 FMİ YÜZDESİ', fleetKey: 'AT-802' },
-            { id: 8, key: 'T-70', sheetName: '8-T-70 FMİ YÜZDESİ', fleetKey: 'T-70' },
-            { id: 9, key: 'BELL-429 (MERKEZ)', sheetName: '9-BELL-429 MERKEZ FMİ YÜZDESİ', fleetKey: 'BELL-429 (MERKEZ)' },
-            { id: 10, key: 'BELL-429 (TAŞRA)', sheetName: '10-BELL-429 TAŞRA FMİ YÜZDESİ', fleetKey: 'BELL-429 (TAŞRA)' },
-            { id: 11, key: 'B-360', sheetName: '11-B-360 FMİ YÜZDESİ', fleetKey: 'B-360' },
-            { id: 12, key: 'C-650', sheetName: '12-C-650 FMİ YÜZDESİ', fleetKey: 'C-650' }
+            { id: 7, key: 'chart7', sheetName: '7-Periyot Sayma Grafik', fleetKey: null },
+            { id: 8, key: 'AT-802', sheetName: '8-AT-802 FMİ YÜZDESİ', fleetKey: 'AT-802' },
+            { id: 9, key: 'T-70', sheetName: '9-T-70 FMİ YÜZDESİ', fleetKey: 'T-70' },
+            { id: 10, key: 'BELL-429 (MERKEZ)', sheetName: '10-BELL-429 MERKEZ FMİ YÜZDESİ', fleetKey: 'BELL-429 (MERKEZ)' },
+            { id: 11, key: 'BELL-429 (TAŞRA)', sheetName: '11-BELL-429 TAŞRA FMİ YÜZDESİ', fleetKey: 'BELL-429 (TAŞRA)' },
+            { id: 12, key: 'B-360', sheetName: '12-B-360 FMİ YÜZDESİ', fleetKey: 'B-360' },
+            { id: 13, key: 'C-650', sheetName: '13-C-650 FMİ YÜZDESİ', fleetKey: 'C-650' }
         ];
 
         const FLEET_TO_SHEET_NAME = STAT_CHART_DEFINITIONS.reduce((acc, item) => {
             if (item.fleetKey) acc[item.fleetKey] = item.sheetName;
             return acc;
         }, {});
+
+        const toExcelColLetter = (colNum) => {
+            let n = Number(colNum) || 1;
+            let s = '';
+            while (n > 0) {
+                const rem = (n - 1) % 26;
+                s = String.fromCharCode(65 + rem) + s;
+                n = Math.floor((n - 1) / 26);
+            }
+            return s;
+        };
+
+        const computePeriodAnalyticsSummary = (personStats = [], summaryFleets = REPORT_SUMMARY_FLEETS) => {
+            const included = (personStats || []).filter(st => !st.isExcluded);
+            const cityTotals = {};
+            const cityDayTotals = {};
+            included.forEach(st => {
+                const counts = st.cityPeriodCounts || {};
+                const daysMap = st.cityPeriodDays || {};
+                Object.entries(counts).forEach(([city, cnt]) => {
+                    cityTotals[city] = (cityTotals[city] || 0) + (Number(cnt) || 0);
+                });
+                Object.entries(daysMap).forEach(([city, dCnt]) => {
+                    cityDayTotals[city] = (cityDayTotals[city] || 0) + (Number(dCnt) || 0);
+                });
+            });
+
+            const allCities = Object.keys(cityTotals).sort((a, b) =>
+                (cityTotals[b] - cityTotals[a]) ||
+                ((cityDayTotals[b] || 0) - (cityDayTotals[a] || 0)) ||
+                a.localeCompare(b, 'tr-TR')
+            );
+
+            const byFleet = {};
+            const fleetRows = (summaryFleets || REPORT_SUMMARY_FLEETS).map(fleetName => {
+                const activeList = included.filter(st => st.fleetGroup === fleetName);
+                const fallbackList = (personStats || []).filter(st => st.fleetGroup === fleetName);
+                const list = activeList.length > 0 ? activeList : fallbackList;
+                const count = list.length;
+                const avgTotalPeriods = count > 0
+                    ? Number((list.reduce((acc, st) => acc + (Number(st.totalPeriods) || 0), 0) / count).toFixed(2))
+                    : 0;
+                const avgDistinctCities = count > 0
+                    ? Number((list.reduce((acc, st) => acc + (Number(st.distinctDutyCitiesCount) || 0), 0) / count).toFixed(2))
+                    : 0;
+                const cityAvgs = {};
+                allCities.forEach(city => {
+                    cityAvgs[city] = count > 0
+                        ? Number((list.reduce((acc, st) => acc + (Number(st.cityPeriodCounts?.[city]) || 0), 0) / count).toFixed(2))
+                        : 0;
+                });
+                const rowObj = { fleetName, count, avgTotalPeriods, avgDistinctCities, cityAvgs };
+                byFleet[fleetName] = rowObj;
+                return rowObj;
+            });
+
+            const fCount = fleetRows.length || 1;
+            const overallAvgTotalPeriods = Number((fleetRows.reduce((a, r) => a + r.avgTotalPeriods, 0) / fCount).toFixed(2));
+            const overallAvgDistinctCities = Number((fleetRows.reduce((a, r) => a + r.avgDistinctCities, 0) / fCount).toFixed(2));
+            const overallCityAvgs = {};
+            allCities.forEach(city => {
+                overallCityAvgs[city] = Number((fleetRows.reduce((a, r) => a + (r.cityAvgs[city] || 0), 0) / fCount).toFixed(2));
+            });
+
+            return {
+                allCities,
+                cityTotals,
+                cityDayTotals,
+                fleetRows,
+                byFleet,
+                overall: {
+                    avgTotalPeriods: overallAvgTotalPeriods,
+                    avgDistinctCities: overallAvgDistinctCities,
+                    cityAvgs: overallCityAvgs
+                }
+            };
+        };
 
         const ORBIS_FMI_STORAGE_KEY = 'bakim_orbis_fmi_store_v1';
 
@@ -755,9 +833,18 @@
             return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:date1904 val="0"/><c:lang val="tr-TR"/><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1300" b="1"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:defRPr></a:pPr><a:r><a:rPr lang="tr-TR" sz="1300" b="1"><a:solidFill><a:srgbClr val="1F4E79"/></a:solidFill></a:rPr><a:t>${escapeXmlAttr(title)}</a:t></a:r></a:p></c:rich></c:tx><c:layout/><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/>${barChartXml}${lineChartXml}<c:catAx><c:axId val="1001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:crossAx val="1002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="1002"/>${scalingXml}<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="6350"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="${escapeXmlAttr(valAxisNumFmt)}" sourceLinked="0"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="1001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend><c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`;
         };
 
-        const buildDrawingXml = (anchor, chartRelId = 'rId1', chartName = 'Chart') => {
-            const { fromCol = 0, fromRow = 11, toCol = 8, toRow = 32 } = anchor || {};
-            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><xdr:twoCellAnchor><xdr:from><xdr:col>${fromCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${fromRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${toCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${toRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="2" name="${escapeXmlAttr(chartName)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${chartRelId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>`;
+        const buildDrawingXml = (itemsOrAnchor, chartRelId = 'rId1', chartName = 'Chart') => {
+            const items = Array.isArray(itemsOrAnchor)
+                ? itemsOrAnchor
+                : [{ anchor: itemsOrAnchor, chartRelId, chartName, cNvPrId: 2 }];
+            const anchorsXml = items.map((item, idx) => {
+                const { fromCol = 0, fromRow = 11, toCol = 8, toRow = 32 } = item.anchor || {};
+                const relId = item.chartRelId || `rId${idx + 1}`;
+                const cName = item.chartName || `Grafik ${idx + 1}`;
+                const cNvPrId = item.cNvPrId || (idx + 2);
+                return `<xdr:twoCellAnchor><xdr:from><xdr:col>${fromCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${fromRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>${toCol}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${toRow}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${cNvPrId}" name="${escapeXmlAttr(cName)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="${relId}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`;
+            }).join('');
+            return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">${anchorsXml}</xdr:wsDr>`;
         };
 
         const injectExcelChartsIntoBuffer = async (buffer, chartSpecs) => {
@@ -785,24 +872,48 @@
                 }
             }
 
-            const addedContentTypes = [];
+            const groupedBySheet = new Map();
+            for (const spec of chartSpecs) {
+                if (!spec || !spec.sheetName) continue;
+                if (!groupedBySheet.has(spec.sheetName)) groupedBySheet.set(spec.sheetName, []);
+                groupedBySheet.get(spec.sheetName).push(spec);
+            }
 
-            for (let i = 0; i < chartSpecs.length; i++) {
-                const spec = chartSpecs[i];
-                const sheetPath = sheetFileMap[spec.sheetName];
+            const addedContentTypes = [];
+            let globalChartNum = 0;
+            let globalDrawingNum = 0;
+
+            for (const [sheetName, specsForSheet] of groupedBySheet.entries()) {
+                const sheetPath = sheetFileMap[sheetName];
                 if (!sheetPath) continue;
 
                 const sheetFile = zip.file(sheetPath);
                 if (!sheetFile) continue;
 
-                const chartNum = i + 1;
-                const chartFilePath = `xl/charts/chart${chartNum}.xml`;
-                const drawingFilePath = `xl/drawings/drawing${chartNum}.xml`;
-                const drawingRelsPath = `xl/drawings/_rels/drawing${chartNum}.xml.rels`;
+                globalDrawingNum += 1;
+                const drawingFilePath = `xl/drawings/drawing${globalDrawingNum}.xml`;
+                const drawingRelsPath = `xl/drawings/_rels/drawing${globalDrawingNum}.xml.rels`;
+                const drawingItems = [];
+                const drawingRelTags = [];
 
-                zip.file(chartFilePath, buildChartXml(spec));
-                zip.file(drawingFilePath, buildDrawingXml(spec.anchor, 'rId1', `Grafik ${chartNum}`));
-                zip.file(drawingRelsPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${chartNum}.xml"/></Relationships>`);
+                for (let k = 0; k < specsForSheet.length; k++) {
+                    const spec = specsForSheet[k];
+                    globalChartNum += 1;
+                    const chartFilePath = `xl/charts/chart${globalChartNum}.xml`;
+                    const relId = `rId${k + 1}`;
+                    zip.file(chartFilePath, buildChartXml(spec));
+                    drawingItems.push({
+                        anchor: spec.anchor,
+                        chartRelId: relId,
+                        chartName: `Grafik ${globalChartNum}`,
+                        cNvPrId: k + 2
+                    });
+                    drawingRelTags.push(`<Relationship Id="${relId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${globalChartNum}.xml"/>`);
+                    addedContentTypes.push(`<Override PartName="/${chartFilePath}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+                }
+
+                zip.file(drawingFilePath, buildDrawingXml(drawingItems));
+                zip.file(drawingRelsPath, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${drawingRelTags.join('')}</Relationships>`);
 
                 const sheetFileName = sheetPath.split('/').pop();
                 const sheetRelsPath = `xl/worksheets/_rels/${sheetFileName}.rels`;
@@ -814,7 +925,7 @@
                 const nextIdNum = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 1;
                 const drawingRelId = `rId${nextIdNum}`;
 
-                const relTag = `<Relationship Id="${drawingRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${chartNum}.xml"/>`;
+                const relTag = `<Relationship Id="${drawingRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${globalDrawingNum}.xml"/>`;
                 sheetRelsXml = sheetRelsXml.replace('</Relationships>', `${relTag}</Relationships>`);
                 zip.file(sheetRelsPath, sheetRelsXml);
 
@@ -832,8 +943,7 @@
                 zip.file(sheetPath, sheetXml);
 
                 addedContentTypes.push(
-                    `<Override PartName="/${drawingFilePath}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`,
-                    `<Override PartName="/${chartFilePath}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`
+                    `<Override PartName="/${drawingFilePath}" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`
                 );
             }
 
@@ -1464,6 +1574,14 @@
                 summarySheet.getRow(curRow).height = 20;
             });
 
+            const periodNavRow = startChartNavRow + 1 + STAT_CHART_DEFINITIONS.length;
+            summarySheet.mergeCells(`A${periodNavRow}:N${periodNavRow}`);
+            const periodNavCell = summarySheet.getCell(`A${periodNavRow}`);
+            periodNavCell.value = { text: 'GÖREV PERİYOT SAYILARI (Personel & İl Bazlı Görev Periyot Tablosu)', hyperlink: `#'GÖREV PERİYOT SAYILARI'!A1` };
+            periodNavCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0D9488' }, underline: true };
+            periodNavCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 2 };
+            summarySheet.getRow(periodNavRow).height = 20;
+
             // 1B. BİRİM BAZLI PERSONEL DAĞILIM SAYFALARI (AT-802, T-70, BELL-429 [Merkez+Taşra], B-360, C-650)
             const { breakdownLinks, personBreakdownCells, fleetDisGorevAvgRefs } = addUnitBreakdownWorksheets({
                 workbook,
@@ -1671,38 +1789,225 @@
                 ]
             });
 
-            // 3. GENEL ÖZET GRAFİK SAYFALARI (1..4) — Görsellerdeki tablolar, renkler, GENEL ORTALAMA satırı ve renk eşleşen çizgiler
+            // 2B. GÖREV PERİYOT SAYILARI SAYFASI (Tüm dahil personellerin il bazlı görev periyot sayıları)
+            const periodSheetName = 'GÖREV PERİYOT SAYILARI';
+            const periodSummary = computePeriodAnalyticsSummary(personStats, summaryFleets);
+            const allPeriodCities = periodSummary.allCities;
+            const periodSheet = workbook.addWorksheet(periodSheetName, {
+                views: [{ showGridLines: true }]
+            });
+            const periodColumns = [
+                { key: 'sira', width: 7 },
+                { key: 'ad', width: 30 },
+                { key: 'birim', width: 22 },
+                { key: 'ilSayisi', width: 16 },
+                { key: 'toplamPeriyot', width: 18 },
+                { key: 'toplamGorevGun', width: 18 },
+                { key: 'dagilim', width: 54 },
+                ...allPeriodCities.map((cName, cIdx) => ({ key: `city_${cIdx}`, width: 16 }))
+            ];
+            periodSheet.columns = periodColumns;
+            const totalPeriodCols = Math.max(7, 7 + allPeriodCities.length);
+            const lastPeriodColLetter = toExcelColLetter(totalPeriodCols);
+            const lastCityColLetter = allPeriodCities.length > 0 ? toExcelColLetter(7 + allPeriodCities.length) : 'H';
+
+            periodSheet.getRow(1).height = 30;
+            periodSheet.mergeCells(`A1:${lastPeriodColLetter}1`);
+            const pTitleCell = periodSheet.getCell('A1');
+            pTitleCell.value = `${dateTitleRange} - GÖREV PERİYOT SAYILARI VE İL BAZLI DAĞILIM (DÖNEM: ${days.length} GÜN)`;
+            pTitleCell.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF1F4E79' } };
+            pTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+            for (let c = 1; c <= totalPeriodCols; c++) {
+                periodSheet.getRow(1).getCell(c).border = mediumBorder;
+            }
+
+            periodSheet.getRow(2).height = 22;
+            periodSheet.mergeCells('A2:B2');
+            const pBackCell = periodSheet.getCell('A2');
+            pBackCell.value = { text: '← Genel Özet Sayfasına Dön', hyperlink: `#'Genel Özet'!A1` };
+            pBackCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
+            pBackCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+
+            periodSheet.mergeCells(`C2:${lastPeriodColLetter}2`);
+            const pChartLinkCell = periodSheet.getCell('C2');
+            pChartLinkCell.value = { text: '→ 7-Periyot Sayma Grafik Sayfasına Git', hyperlink: `#'7-Periyot Sayma Grafik'!A1` };
+            pChartLinkCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0D9488' }, underline: true };
+            pChartLinkCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            for (let c = 1; c <= totalPeriodCols; c++) {
+                periodSheet.getRow(2).getCell(c).border = thinBorder;
+            }
+
+            periodSheet.getRow(3).height = 26;
+            const periodHeaders = [
+                'SIRA', 'AD SOYADI', 'FİLO / BİRİM', 'FARKLI İL SAYISI',
+                'TOPLAM PERİYOT', 'TOPLAM GÖREV (GÜN)', 'İL BAZLI PERİYOT DAĞILIMI',
+                ...allPeriodCities
+            ];
+            periodHeaders.forEach((h, idx) => {
+                const cell = periodSheet.getRow(3).getCell(idx + 1);
+                cell.value = h;
+                cell.font = { name: 'Calibri', size: 10, bold: true };
+                cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                cell.border = thinBorder;
+                if (idx + 1 === 4 || idx + 1 === 5) {
+                    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD5F5E3' } };
+                } else {
+                    cell.fill = greyFill;
+                }
+            });
+
+            const firstPeriodDataRow = 4;
+            let periodRowIdx = 4;
+            if (sortedPersonStatsForFmi.length === 0) {
+                periodSheet.getRow(4).height = 20;
+                periodSheet.mergeCells(`A4:${lastPeriodColLetter}4`);
+                periodSheet.getCell('A4').value = 'Seçili dönemde listelenecek personel kaydı bulunamadı.';
+                periodSheet.getCell('A4').alignment = { horizontal: 'center', vertical: 'middle' };
+                for (let c = 1; c <= totalPeriodCols; c++) periodSheet.getRow(4).getCell(c).border = thinBorder;
+                periodRowIdx = 5;
+            } else {
+                sortedPersonStatsForFmi.forEach((st, idx) => {
+                    const row = periodSheet.getRow(periodRowIdx);
+                    row.height = 20;
+                    const bCell = personBreakdownCells[st.person.id];
+                    const gorevOnlyVal = (st.planliGorev || 0) + (st.plansizGorev || 0);
+
+                    row.getCell(1).value = idx + 1;
+                    row.getCell(2).value = bCell
+                        ? { formula: formatSheetRangeRef(bCell.sheetName, `B${bCell.row}`), result: st.person.fullName || '' }
+                        : (st.person.fullName || '');
+                    row.getCell(3).value = st.fleetGroup || st.fleet;
+                    row.getCell(4).value = allPeriodCities.length > 0
+                        ? { formula: `COUNTIF(H${periodRowIdx}:${lastCityColLetter}${periodRowIdx}, ">0")`, result: st.distinctDutyCitiesCount || 0 }
+                        : 0;
+                    row.getCell(5).value = st.totalPeriods || 0;
+                    row.getCell(6).value = bCell
+                        ? { formula: `${formatSheetRangeRef(bCell.sheetName, `C${bCell.row}`)}+${formatSheetRangeRef(bCell.sheetName, `D${bCell.row}`)}`, result: gorevOnlyVal }
+                        : gorevOnlyVal;
+                    row.getCell(7).value = st.periodBreakdownText || 'Görev Periyodu Yok';
+
+                    allPeriodCities.forEach((cName, cIdx) => {
+                        const cCell = row.getCell(8 + cIdx);
+                        const cnt = st.cityPeriodCounts?.[cName] || 0;
+                        cCell.value = cnt;
+                        cCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                        cCell.font = { name: 'Calibri', size: 10, bold: cnt > 0, color: cnt > 0 ? { argb: 'FF0D9488' } : { argb: 'FF7F8C8D' } };
+                    });
+
+                    row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+                    row.getCell(1).font = { name: 'Calibri', size: 10 };
+                    row.getCell(2).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                    row.getCell(2).font = { name: 'Calibri', size: 10, bold: true };
+                    row.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+                    row.getCell(3).font = { name: 'Calibri', size: 10 };
+                    row.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+                    row.getCell(4).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFD97706' } };
+                    row.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' };
+                    row.getCell(5).font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0D9488' } };
+                    row.getCell(6).alignment = { horizontal: 'center', vertical: 'middle' };
+                    row.getCell(6).font = { name: 'Calibri', size: 10 };
+                    row.getCell(7).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                    row.getCell(7).font = { name: 'Calibri', size: 9, color: { argb: 'FF404040' } };
+
+                    for (let c = 1; c <= totalPeriodCols; c++) {
+                        row.getCell(c).border = thinBorder;
+                    }
+                    periodRowIdx++;
+                });
+            }
+
+            const lastPeriodDataRow = Math.max(firstPeriodDataRow, periodRowIdx - 1);
+            if (sortedPersonStatsForFmi.length > 0) {
+                const pAvgRow = periodSheet.getRow(periodRowIdx);
+                pAvgRow.height = 22;
+                periodSheet.mergeCells(`A${periodRowIdx}:C${periodRowIdx}`);
+                pAvgRow.getCell(1).value = 'GENEL ORTALAMA';
+                pAvgRow.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+                const avgDistAll = Number((sortedPersonStatsForFmi.reduce((a, s) => a + (s.distinctDutyCitiesCount || 0), 0) / sortedPersonStatsForFmi.length).toFixed(2));
+                const avgTotPerAll = Number((sortedPersonStatsForFmi.reduce((a, s) => a + (s.totalPeriods || 0), 0) / sortedPersonStatsForFmi.length).toFixed(2));
+                const avgGorevGunAll = Number((sortedPersonStatsForFmi.reduce((a, s) => a + ((s.planliGorev || 0) + (s.plansizGorev || 0)), 0) / sortedPersonStatsForFmi.length).toFixed(1));
+                pAvgRow.getCell(4).value = { formula: `ROUND(AVERAGE(D${firstPeriodDataRow}:D${lastPeriodDataRow}), 2)`, result: avgDistAll };
+                pAvgRow.getCell(5).value = { formula: `ROUND(AVERAGE(E${firstPeriodDataRow}:E${lastPeriodDataRow}), 2)`, result: avgTotPerAll };
+                pAvgRow.getCell(6).value = { formula: `ROUND(AVERAGE(F${firstPeriodDataRow}:F${lastPeriodDataRow}), 1)`, result: avgGorevGunAll };
+                pAvgRow.getCell(7).value = `${sortedPersonStatsForFmi.length} Personel Ortalaması`;
+                allPeriodCities.forEach((cName, cIdx) => {
+                    const colIdx = 8 + cIdx;
+                    const colLet = toExcelColLetter(colIdx);
+                    const avgCityVal = Number((sortedPersonStatsForFmi.reduce((a, s) => a + (s.cityPeriodCounts?.[cName] || 0), 0) / sortedPersonStatsForFmi.length).toFixed(2));
+                    pAvgRow.getCell(colIdx).value = { formula: `ROUND(AVERAGE(${colLet}${firstPeriodDataRow}:${colLet}${lastPeriodDataRow}), 2)`, result: avgCityVal };
+                    pAvgRow.getCell(colIdx).alignment = { horizontal: 'center', vertical: 'middle' };
+                });
+                for (let c = 1; c <= totalPeriodCols; c++) {
+                    pAvgRow.getCell(c).border = thinBorder;
+                    pAvgRow.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8E8E8' } };
+                    pAvgRow.getCell(c).font = {
+                        name: 'Calibri',
+                        size: 10,
+                        bold: true,
+                        color: c === 4 ? { argb: 'FFD97706' } : (c === 5 ? { argb: 'FF0D9488' } : undefined)
+                    };
+                    if (c >= 4 && c <= 6) pAvgRow.getCell(c).alignment = { horizontal: 'center', vertical: 'middle' };
+                }
+                pAvgRow.getCell(7).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+            }
+
+            // 3. GENEL ÖZET GRAFİK SAYFALARI (1..7) — Görsellerdeki tablolar, renkler, GENEL ORTALAMA satırı ve renk eşleşen çizgiler
             const summaryChartDefs = STAT_CHART_DEFINITIONS.filter(d => !d.fleetKey);
             summaryChartDefs.forEach(g => {
                 const sheetName = g.sheetName;
+                const isSingleColChart = g.id === 7;
+                const lastTableCol = isSingleColChart ? 2 : 3;
+                const lastTableColLetter = isSingleColChart ? 'B' : 'C';
                 const gSheet = workbook.addWorksheet(sheetName, { views: [{ showGridLines: true }] });
-                gSheet.columns = [
-                    { key: 'col1', width: 28 },
-                    { key: 'col2', width: 24 },
-                    { key: 'col3', width: 24 }
-                ];
+                if (g.id === 7) {
+                    gSheet.columns = [
+                        { key: 'col1', width: 28 },
+                        { key: 'col2', width: 24 },
+                        { key: 'col3', width: 6 },
+                        { key: 'sp1', width: 12 },
+                        { key: 'sp2', width: 12 },
+                        { key: 'sp3', width: 12 },
+                        { key: 'sp4', width: 12 },
+                        { key: 'sp5', width: 12 },
+                        { key: 'sp6', width: 4 },
+                        { key: 'city', width: 22 },
+                        { key: 'f1', width: 15 },
+                        { key: 'f2', width: 15 },
+                        { key: 'f3', width: 20 },
+                        { key: 'f4', width: 20 },
+                        { key: 'f5', width: 15 },
+                        { key: 'f6', width: 15 },
+                        { key: 'allOrt', width: 19 }
+                    ];
+                } else {
+                    gSheet.columns = [
+                        { key: 'col1', width: 28 },
+                        { key: 'col2', width: 24 },
+                        { key: 'col3', width: 24 }
+                    ];
+                }
                 gSheet.getColumn(25).width = 16;
                 gSheet.getColumn(25).hidden = true;
                 gSheet.getColumn(26).width = 16;
                 gSheet.getColumn(26).hidden = true;
 
                 gSheet.getRow(1).height = 32;
-                gSheet.mergeCells('A1:C1');
+                gSheet.mergeCells(`A1:${lastTableColLetter}1`);
                 const gTitle = gSheet.getCell('A1');
                 gTitle.value = `${dateTitleRange} - ${sheetName}`;
                 gTitle.font = { name: 'Calibri', size: 13, bold: true, color: { argb: 'FF1F4E79' } };
                 gTitle.alignment = { horizontal: 'center', vertical: 'middle' };
-                for (let c = 1; c <= 3; c++) {
+                for (let c = 1; c <= lastTableCol; c++) {
                     gSheet.getRow(1).getCell(c).border = mediumBorder;
                 }
 
                 gSheet.getRow(2).height = 24;
-                gSheet.mergeCells('A2:C2');
+                gSheet.mergeCells(`A2:${lastTableColLetter}2`);
                 const gBack = gSheet.getCell('A2');
                 gBack.value = { text: '← Genel Özet Sayfasına Dön', hyperlink: `#'Genel Özet'!A1` };
                 gBack.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0000FF' }, underline: true };
                 gBack.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
-                for (let c = 1; c <= 3; c++) {
+                for (let c = 1; c <= lastTableCol; c++) {
                     gSheet.getRow(2).getCell(c).border = thinBorder;
                 }
 
@@ -1712,7 +2017,8 @@
                     3: ['27AE60', 'E5A900'],
                     4: ['9B59B6', '7F8C8D'],
                     5: ['258F4D', 'E74C3C'],
-                    6: ['2980B9', 'D35400']
+                    6: ['2980B9', 'D35400'],
+                    7: ['0D9488', 'D97706']
                 };
                 const [c1, c2] = colorPairs[g.id] || ['258F4D', 'E67E22'];
                 const isPctChart = g.id === 3;
@@ -1724,8 +2030,9 @@
                 else if (g.id === 4) { h1 = 'MESAİ-GÖREV-BEKLEME'; h2 = 'AKTİF DÖNEM GÜNÜ'; }
                 else if (g.id === 5) { h1 = 'PLANLI GÖREV (GÜN)'; h2 = 'PLANSIZ GÖREV (GÜN)'; }
                 else if (g.id === 6) { h1 = 'TOPLAM GÖREV (GÜN)'; h2 = 'DIŞ GÖREV (GÜN)'; }
+                else if (g.id === 7) { h1 = 'ORT. TOPLAM PERİYOT'; h2 = ''; }
 
-                const gHeaders = ['FİLO / BİRİM', h1, h2];
+                const gHeaders = isSingleColChart ? ['FİLO / BİRİM', h1] : ['FİLO / BİRİM', h1, h2];
                 gHeaders.forEach((h, idx) => {
                     const cell = gSheet.getRow(4).getCell(idx + 1);
                     cell.value = h;
@@ -1737,7 +2044,9 @@
 
                 const genOrtRowNum = 5 + summaryFleetMetrics.length; // Satir 11
                 gSheet.getRow(4).getCell(25).value = `${h1} GENEL ORT.`;
-                gSheet.getRow(4).getCell(26).value = `${h2} GENEL ORT.`;
+                if (!isSingleColChart) {
+                    gSheet.getRow(4).getCell(26).value = `${h2} GENEL ORT.`;
+                }
 
                 const chartCategories = [];
                 const chartSeries1 = [];
@@ -1762,6 +2071,8 @@
                 } else if (g.id === 6) {
                     line1AvgVal = overallAvgGorevOnly;
                     line2AvgVal = overallAvgDisGorev;
+                } else if (g.id === 7) {
+                    line1AvgVal = periodSummary.overall.avgTotalPeriods;
                 } else {
                     line1AvgVal = overallAvgGorev;
                     line2AvgVal = overallAvgTotal;
@@ -1810,6 +2121,13 @@
                         row.getCell(2).value = { formula: `'Genel Özet'!B${sumRow}+'Genel Özet'!C${sumRow}`, result: fm.avgGorevOnly };
                         const dgRef = fleetDisGorevAvgRefs[fm.fleetName];
                         row.getCell(3).value = dgRef ? { formula: dgRef, result: fm.avgDisGorev } : fm.avgDisGorev;
+                    } else if (g.id === 7) {
+                        const fPeriodRow = periodSummary.byFleet[fm.fleetName] || { avgTotalPeriods: 0 };
+                        chartSeries1.push(fPeriodRow.avgTotalPeriods);
+                        row.getCell(2).value = {
+                            formula: `IFERROR(ROUND(AVERAGEIF('${periodSheetName}'!$C$${firstPeriodDataRow}:$C$${lastPeriodDataRow}, A${rNum}, '${periodSheetName}'!$E$${firstPeriodDataRow}:$E$${lastPeriodDataRow}), 2), 0)`,
+                            result: fPeriodRow.avgTotalPeriods
+                        };
                     } else {
                         chartSeries1.push(fm.avgToplamGorev);
                         chartSeries2.push(fm.totalAll);
@@ -1819,12 +2137,16 @@
 
                     // Yardımcı çizgi sütunları doğrudan GENEL ORTALAMA satırına (B11 / C11) formülle bağlıdır
                     chartLine1.push(line1AvgVal);
-                    chartLine2.push(line2AvgVal);
                     row.getCell(25).value = { formula: `$B$${genOrtRowNum}`, result: line1AvgVal };
-                    row.getCell(26).value = { formula: `$C$${genOrtRowNum}`, result: line2AvgVal };
                     if (isPctChart) {
                         row.getCell(25).numFmt = '0.0"%"';
-                        row.getCell(26).numFmt = '0.0"%"';
+                    }
+                    if (!isSingleColChart) {
+                        chartLine2.push(line2AvgVal);
+                        row.getCell(26).value = { formula: `$C$${genOrtRowNum}`, result: line2AvgVal };
+                        if (isPctChart) {
+                            row.getCell(26).numFmt = '0.0"%"';
+                        }
                     }
 
                     row.getCell(1).border = thinBorder;
@@ -1835,9 +2157,11 @@
                     row.getCell(2).alignment = { horizontal: 'center', vertical: 'middle' };
                     row.getCell(2).font = { name: 'Calibri', size: 10, bold: true, color: { argb: `FF${c1}` } };
 
-                    row.getCell(3).border = thinBorder;
-                    row.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
-                    row.getCell(3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: `FF${c2}` } };
+                    if (!isSingleColChart) {
+                        row.getCell(3).border = thinBorder;
+                        row.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+                        row.getCell(3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: `FF${c2}` } };
+                    }
                 });
 
                 // GENEL ORTALAMA SATIRI (SATIR 11 — Genel Özet'ten formülle bağlı, renkler sütun/çubuk rengiyle aynı)
@@ -1872,6 +2196,9 @@
                     const lastRowIdx = 4 + summaryFleetMetrics.length;
                     genOrtRow.getCell(2).value = { formula: `ROUND(AVERAGE(B5:B${lastRowIdx}), 1)`, result: overallAvgGorevOnly };
                     genOrtRow.getCell(3).value = { formula: `ROUND(AVERAGE(C5:C${lastRowIdx}), 1)`, result: overallAvgDisGorev };
+                } else if (g.id === 7) {
+                    const lastRowIdx = 4 + summaryFleetMetrics.length;
+                    genOrtRow.getCell(2).value = { formula: `ROUND(AVERAGE(B5:B${lastRowIdx}), 2)`, result: line1AvgVal };
                 } else {
                     genOrtRow.getCell(2).value = { formula: `'Genel Özet'!F${avgSummaryRowNum}`, result: overallAvgGorev };
                     genOrtRow.getCell(3).value = { formula: `'Genel Özet'!M${avgSummaryRowNum}`, result: overallAvgTotal };
@@ -1881,64 +2208,212 @@
                 genOrtRow.getCell(2).font = { name: 'Calibri', size: 10, bold: true, color: { argb: `FF${c1}` } };
                 genOrtRow.getCell(2).border = thinBorder;
 
-                genOrtRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
-                genOrtRow.getCell(3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: `FF${c2}` } };
-                genOrtRow.getCell(3).border = thinBorder;
+                if (!isSingleColChart) {
+                    genOrtRow.getCell(3).alignment = { horizontal: 'center', vertical: 'middle' };
+                    genOrtRow.getCell(3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: `FF${c2}` } };
+                    genOrtRow.getCell(3).border = thinBorder;
+                }
+
+                const barSeriesList = [
+                    {
+                        nameFormula: formatSheetRangeRef(sheetName, '$B$4'),
+                        nameCache: h1,
+                        catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
+                        categories: chartCategories,
+                        valFormula: formatSheetRangeRef(sheetName, '$B$5:$B$10'),
+                        values: chartSeries1,
+                        colorHex: c1,
+                        numFmt: isPctChart ? '0"%"' : 'General'
+                    }
+                ];
+                if (!isSingleColChart) {
+                    barSeriesList.push({
+                        nameFormula: formatSheetRangeRef(sheetName, '$C$4'),
+                        nameCache: h2,
+                        catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
+                        categories: chartCategories,
+                        valFormula: formatSheetRangeRef(sheetName, '$C$5:$C$10'),
+                        values: chartSeries2,
+                        colorHex: c2,
+                        numFmt: isPctChart ? '0"%"' : 'General'
+                    });
+                }
+
+                const lineSeriesList = [
+                    {
+                        nameFormula: formatSheetRangeRef(sheetName, '$Y$4'),
+                        nameCache: `${h1} GENEL ORT.`,
+                        catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
+                        categories: chartCategories,
+                        valFormula: formatSheetRangeRef(sheetName, '$Y$5:$Y$10'),
+                        values: chartLine1,
+                        colorHex: c1,
+                        dashed: false,
+                        numFmt: isPctChart ? '0.0"%"' : 'General'
+                    }
+                ];
+                if (!isSingleColChart) {
+                    lineSeriesList.push({
+                        nameFormula: formatSheetRangeRef(sheetName, '$Z$4'),
+                        nameCache: `${h2} GENEL ORT.`,
+                        catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
+                        categories: chartCategories,
+                        valFormula: formatSheetRangeRef(sheetName, '$Z$5:$Z$10'),
+                        values: chartLine2,
+                        colorHex: c2,
+                        dashed: false,
+                        numFmt: isPctChart ? '0.0"%"' : 'General'
+                    });
+                }
 
                 chartSpecs.push({
                     sheetName,
-                    title: sheetName,
+                    title: g.id === 7 ? '7-Birim Bazlı Ortalama Toplam Periyot Sayıları' : sheetName,
                     anchor: { fromCol: 0, fromRow: 12, toCol: 7, toRow: 33 },
                     valAxisMin: 0,
                     valAxisMax: isPctChart ? 100 : null,
                     valAxisNumFmt: isPctChart ? '0"%"' : 'General',
-                    barSeries: [
-                        {
-                            nameFormula: formatSheetRangeRef(sheetName, '$B$4'),
-                            nameCache: h1,
-                            catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
-                            categories: chartCategories,
-                            valFormula: formatSheetRangeRef(sheetName, '$B$5:$B$10'),
-                            values: chartSeries1,
-                            colorHex: c1,
-                            numFmt: isPctChart ? '0"%"' : 'General'
-                        },
-                        {
-                            nameFormula: formatSheetRangeRef(sheetName, '$C$4'),
-                            nameCache: h2,
-                            catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
-                            categories: chartCategories,
-                            valFormula: formatSheetRangeRef(sheetName, '$C$5:$C$10'),
-                            values: chartSeries2,
-                            colorHex: c2,
-                            numFmt: isPctChart ? '0"%"' : 'General'
-                        }
-                    ],
-                    lineSeries: [
-                        {
-                            nameFormula: formatSheetRangeRef(sheetName, '$Y$4'),
-                            nameCache: `${h1} GENEL ORT.`,
-                            catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
-                            categories: chartCategories,
-                            valFormula: formatSheetRangeRef(sheetName, '$Y$5:$Y$10'),
-                            values: chartLine1,
-                            colorHex: c1,
-                            dashed: false,
-                            numFmt: isPctChart ? '0.0"%"' : 'General'
-                        },
-                        {
-                            nameFormula: formatSheetRangeRef(sheetName, '$Z$4'),
-                            nameCache: `${h2} GENEL ORT.`,
-                            catFormula: formatSheetRangeRef(sheetName, '$A$5:$A$10'),
-                            categories: chartCategories,
-                            valFormula: formatSheetRangeRef(sheetName, '$Z$5:$Z$10'),
-                            values: chartLine2,
-                            colorHex: c2,
-                            dashed: false,
-                            numFmt: isPctChart ? '0.0"%"' : 'General'
-                        }
-                    ]
+                    barSeries: barSeriesList,
+                    lineSeries: lineSeriesList
                 });
+
+                if (g.id === 7) {
+                    const lastCityTableCol = 10 + summaryFleets.length + 1;
+                    const lastCityTableColLetter = toExcelColLetter(lastCityTableCol);
+                    const allUnitsColLetter = toExcelColLetter(10 + summaryFleets.length + 1);
+
+                    gSheet.mergeCells(`J2:${lastCityTableColLetter}2`);
+                    const pTableLink = gSheet.getCell('J2');
+                    pTableLink.value = { text: '→ GÖREV PERİYOT SAYILARI (Tüm Personel & Tüm İller Tablosuna Git)', hyperlink: `#'${periodSheetName}'!A1` };
+                    pTableLink.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0D9488' }, underline: true };
+                    pTableLink.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                    for (let c = 10; c <= lastCityTableCol; c++) gSheet.getRow(2).getCell(c).border = thinBorder;
+
+                    gSheet.getRow(3).height = 24;
+                    gSheet.mergeCells(`J3:${lastCityTableColLetter}3`);
+                    const cityTitleCell = gSheet.getCell('J3');
+                    cityTitleCell.value = 'İL BAZLI BİRİM GÖREV YERİ PERİYOT ORTALAMALARI (BİRİMLER vs TÜM BİRİMLER ORT.)';
+                    cityTitleCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FF1F4E79' } };
+                    cityTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                    for (let c = 10; c <= lastCityTableCol; c++) gSheet.getRow(3).getCell(c).border = mediumBorder;
+
+                    const cityHdrRow = gSheet.getRow(4);
+                    cityHdrRow.getCell(10).value = 'GÖREV İLİ';
+                    cityHdrRow.getCell(10).font = { name: 'Calibri', size: 10, bold: true };
+                    cityHdrRow.getCell(10).alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                    cityHdrRow.getCell(10).fill = greyFill;
+                    cityHdrRow.getCell(10).border = thinBorder;
+
+                    const fleetBarColors = ['258F4D', '2980B9', '8E44AD', 'D35400', '16A085', 'C0392B'];
+                    summaryFleets.forEach((fName, fIdx) => {
+                        const cell = cityHdrRow.getCell(11 + fIdx);
+                        cell.value = { formula: `'Genel Özet'!A${4 + fIdx}`, result: fName };
+                        cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: `FF${fleetBarColors[fIdx % fleetBarColors.length]}` } };
+                        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                        cell.fill = greyFill;
+                        cell.border = thinBorder;
+                    });
+                    const ortHdrCell = cityHdrRow.getCell(lastCityTableCol);
+                    ortHdrCell.value = 'TÜM BİRİMLER ORT.';
+                    ortHdrCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1F4E79' } };
+                    ortHdrCell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+                    ortHdrCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD6EAF8' } };
+                    ortHdrCell.border = thinBorder;
+
+                    const topPeriodCities = allPeriodCities.slice(0, 12);
+                    if (topPeriodCities.length === 0) {
+                        gSheet.getRow(5).height = 22;
+                        gSheet.mergeCells(`J5:${lastCityTableColLetter}5`);
+                        const noCityCell = gSheet.getCell('J5');
+                        noCityCell.value = 'Seçili tarih aralığında il seçilmiş görev periyodu bulunamadı.';
+                        noCityCell.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF595959' } };
+                        noCityCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                        for (let c = 10; c <= lastCityTableCol; c++) gSheet.getRow(5).getCell(c).border = thinBorder;
+                    } else {
+                        const cityCats = [];
+                        const fleetCitySeriesVals = summaryFleets.map(() => []);
+                        const allUnitsCitySeriesVals = [];
+                        const firstCityRow = 5;
+                        const lastCityRow = 4 + topPeriodCities.length;
+
+                        topPeriodCities.forEach((cName, cIdx) => {
+                            const rNum = 5 + cIdx;
+                            const row = gSheet.getRow(rNum);
+                            row.height = 20;
+                            const cityColLetter = toExcelColLetter(8 + allPeriodCities.indexOf(cName));
+
+                            cityCats.push(cName);
+                            row.getCell(10).value = cName;
+                            row.getCell(10).font = { name: 'Calibri', size: 10, bold: true };
+                            row.getCell(10).alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+                            row.getCell(10).border = thinBorder;
+
+                            summaryFleets.forEach((fName, fIdx) => {
+                                const colIdx = 11 + fIdx;
+                                const fColLetter = toExcelColLetter(colIdx);
+                                const val = periodSummary.byFleet[fName]?.cityAvgs?.[cName] || 0;
+                                fleetCitySeriesVals[fIdx].push(val);
+
+                                const cell = row.getCell(colIdx);
+                                cell.value = {
+                                    formula: `IFERROR(ROUND(AVERAGEIF('${periodSheetName}'!$C$${firstPeriodDataRow}:$C$${lastPeriodDataRow}, ${fColLetter}$4, '${periodSheetName}'!$${cityColLetter}$${firstPeriodDataRow}:$${cityColLetter}$${lastPeriodDataRow}), 2), 0)`,
+                                    result: val
+                                };
+                                cell.font = { name: 'Calibri', size: 10, bold: val > 0, color: { argb: `FF${fleetBarColors[fIdx % fleetBarColors.length]}` } };
+                                cell.alignment = { horizontal: 'center', vertical: 'middle' };
+                                cell.border = thinBorder;
+                            });
+
+                            const allOrtVal = periodSummary.overall.cityAvgs?.[cName] || 0;
+                            allUnitsCitySeriesVals.push(allOrtVal);
+                            const lastFleetColLet = toExcelColLetter(10 + summaryFleets.length);
+                            const allCell = row.getCell(lastCityTableCol);
+                            allCell.value = {
+                                formula: `ROUND(AVERAGE(K${rNum}:${lastFleetColLet}${rNum}), 2)`,
+                                result: allOrtVal
+                            };
+                            allCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF1F4E79' } };
+                            allCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF5FB' } };
+                            allCell.alignment = { horizontal: 'center', vertical: 'middle' };
+                            allCell.border = thinBorder;
+                        });
+
+                        const chart2FromRow = Math.max(12, lastCityRow + 2);
+                        chartSpecs.push({
+                            sheetName,
+                            title: 'İl Bazlı Birim Görev Yeri Periyot Ortalamaları (Birimler vs Tüm Birimler Ort.)',
+                            anchor: { fromCol: 9, fromRow: chart2FromRow, toCol: 20, toRow: chart2FromRow + 22 },
+                            valAxisMin: 0,
+                            valAxisNumFmt: 'General',
+                            barSeries: summaryFleets.map((fName, fIdx) => {
+                                const fColLetter = toExcelColLetter(11 + fIdx);
+                                return {
+                                    nameFormula: formatSheetRangeRef(sheetName, `$${fColLetter}$4`),
+                                    nameCache: fName,
+                                    catFormula: formatSheetRangeRef(sheetName, `$J$${firstCityRow}:$J$${lastCityRow}`),
+                                    categories: cityCats,
+                                    valFormula: formatSheetRangeRef(sheetName, `$${fColLetter}$${firstCityRow}:$${fColLetter}$${lastCityRow}`),
+                                    values: fleetCitySeriesVals[fIdx],
+                                    colorHex: fleetBarColors[fIdx % fleetBarColors.length],
+                                    numFmt: 'General'
+                                };
+                            }),
+                            lineSeries: [
+                                {
+                                    nameFormula: formatSheetRangeRef(sheetName, `$${allUnitsColLetter}$4`),
+                                    nameCache: 'TÜM BİRİMLER ORT.',
+                                    catFormula: formatSheetRangeRef(sheetName, `$J$${firstCityRow}:$J$${lastCityRow}`),
+                                    categories: cityCats,
+                                    valFormula: formatSheetRangeRef(sheetName, `$${allUnitsColLetter}$${firstCityRow}:$${allUnitsColLetter}$${lastCityRow}`),
+                                    values: allUnitsCitySeriesVals,
+                                    colorHex: '1F4E79',
+                                    dashed: false,
+                                    numFmt: 'General'
+                                }
+                            ]
+                        });
+                    }
+                }
             });
 
             // 4. HER BİRİM İÇİN AYRI FMİ YÜZDESİ SAYFALARI (5..10 — Görsel 5 ile uyumlu, birim ort. çizgili ve formüllü)
@@ -2204,13 +2679,19 @@ const getTodayString = () => {
 
 const getDaysInRange = (start, end) => {
     const dates = [];
+    if (!start || !end || !/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+        return dates;
+    }
     const [sY, sM, sD] = start.split('-').map(Number);
     const [eY, eM, eD] = end.split('-').map(Number);
-    
+    if (sY < 2000 || sY > 2100 || eY < 2000 || eY > 2100) return dates;
+    if (sM < 1 || sM > 12 || eM < 1 || eM > 12 || sD < 1 || sD > 31 || eD < 1 || eD > 31) return dates;
+
     const current = new Date(sY, sM - 1, sD, 12, 0, 0);
     const endObj = new Date(eY, eM - 1, eD, 12, 0, 0);
+    if (Number.isNaN(current.getTime()) || Number.isNaN(endObj.getTime()) || current > endObj) return dates;
 
-    while (current <= endObj) {
+    while (current <= endObj && dates.length < 1850) {
         dates.push(new Date(current));
         current.setDate(current.getDate() + 1);
     }
@@ -5495,6 +5976,11 @@ const AnalyticsDashboardModal = ({
     const [activeTab, setActiveTab] = useState(0);
     const canvasRef = useRef(null);
     const chartInstanceRef = useRef(null);
+    const cityChartCanvasRef = useRef(null);
+    const cityChartInstanceRef = useRef(null);
+
+    const periodSummary = useMemo(() => computePeriodAnalyticsSummary(personStats, summaryFleets), [personStats, summaryFleets]);
+    const includedPeriodStats = useMemo(() => (personStats || []).filter(st => !st.isExcluded).sort((a, b) => (a.person.rank || 999) - (b.person.rank || 999)), [personStats]);
 
     const fleetSummaryRows = useMemo(() => {
         return summaryFleets.map(fleetName => {
@@ -5570,6 +6056,10 @@ const AnalyticsDashboardModal = ({
     }, [activeChartDef, personStats, customOrbisFmi]);
 
     useEffect(() => {
+        if (cityChartInstanceRef.current) {
+            cityChartInstanceRef.current.destroy();
+            cityChartInstanceRef.current = null;
+        }
         if (activeTab === 0 || !canvasRef.current || !window.Chart) {
             if (chartInstanceRef.current) {
                 chartInstanceRef.current.destroy();
@@ -5699,6 +6189,23 @@ const AnalyticsDashboardModal = ({
                     scales: { x: { ticks: { color: '#ccc' } }, y: { beginAtZero: true, ticks: { color: '#ccc' } } }
                 }
             };
+        } else if (activeTab === 7) {
+            chartConfig = {
+                type: 'bar',
+                data: {
+                    labels,
+                    datasets: [
+                        { label: 'Ort. Toplam Periyot', data: labels.map(f => periodSummary.byFleet[f]?.avgTotalPeriods || 0), backgroundColor: '#0d9488' },
+                        { label: `Toplam Periyot Genel Ort. (${periodSummary.overall.avgTotalPeriods})`, data: labels.map(() => periodSummary.overall.avgTotalPeriods), type: 'line', borderColor: '#0d9488', borderWidth: 3, pointRadius: 0, fill: false }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { title: { display: true, text: '7-Birim Bazlı Ortalama Toplam Periyot Sayıları', color: '#fff', font: { size: 15 } }, legend: { labels: { color: '#e2e8f0' } } },
+                    scales: { x: { ticks: { color: '#ccc' } }, y: { beginAtZero: true, ticks: { color: '#ccc' } } }
+                }
+            };
         } else if (activeChartDef && activeChartDef.fleetKey) {
             const avgFmiPct = activeUnitRows.length > 0 ? Number((activeUnitRows.reduce((a, b) => a + b.fmiPct, 0) / activeUnitRows.length).toFixed(1)) : 0;
 
@@ -5728,13 +6235,47 @@ const AnalyticsDashboardModal = ({
 
         chartInstanceRef.current = new window.Chart(ctx, chartConfig);
 
+        if (activeTab === 7 && cityChartCanvasRef.current && periodSummary.allCities.length > 0) {
+            const topCities = periodSummary.allCities.slice(0, 12);
+            const fleetColors = ['#258f4d', '#2980b9', '#8e44ad', '#d35400', '#16a085', '#c0392b'];
+            const cityDatasets = summaryFleets.map((fName, fIdx) => ({
+                label: fName,
+                data: topCities.map(c => periodSummary.byFleet[fName]?.cityAvgs?.[c] || 0),
+                backgroundColor: fleetColors[fIdx % fleetColors.length]
+            }));
+            cityDatasets.push({
+                label: 'TÜM BİRİMLER ORT.',
+                data: topCities.map(c => periodSummary.overall.cityAvgs?.[c] || 0),
+                type: 'line',
+                borderColor: '#60a5fa',
+                backgroundColor: '#60a5fa',
+                borderWidth: 3,
+                pointRadius: 3,
+                fill: false
+            });
+            cityChartInstanceRef.current = new window.Chart(cityChartCanvasRef.current.getContext('2d'), {
+                type: 'bar',
+                data: { labels: topCities, datasets: cityDatasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { title: { display: true, text: 'İl Bazlı Birim Görev Yeri Periyot Ortalamaları (Birimler vs Tüm Birimler Ort.)', color: '#fff', font: { size: 15 } }, legend: { labels: { color: '#e2e8f0' } } },
+                    scales: { x: { ticks: { color: '#ccc' } }, y: { beginAtZero: true, ticks: { color: '#ccc' } } }
+                }
+            });
+        }
+
         return () => {
             if (chartInstanceRef.current) {
                 chartInstanceRef.current.destroy();
                 chartInstanceRef.current = null;
             }
+            if (cityChartInstanceRef.current) {
+                cityChartInstanceRef.current.destroy();
+                cityChartInstanceRef.current = null;
+            }
         };
-    }, [activeTab, fleetSummaryRows, overallSummary, activeUnitRows, activeChartDef, days]);
+    }, [activeTab, fleetSummaryRows, overallSummary, activeUnitRows, activeChartDef, days, periodSummary, summaryFleets]);
 
     return (
         <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-2 sm:p-4 animate-fade-in overflow-y-auto">
@@ -5890,7 +6431,7 @@ const AnalyticsDashboardModal = ({
                                 <canvas ref={canvasRef}></canvas>
                             </div>
 
-                            {activeTab >= 1 && activeTab <= 6 && (
+                            {activeTab >= 1 && activeTab <= 7 && (
                                 <div className="bg-forest-950/90 rounded-xl border border-forest-700 overflow-x-auto">
                                     <table className="w-full text-xs text-center border-collapse">
                                         <thead>
@@ -5903,15 +6444,18 @@ const AnalyticsDashboardModal = ({
                                                     {activeTab === 4 && 'MESAİ-GÖREV-BEKLEME (GÜN)'}
                                                     {activeTab === 5 && 'PLANLI GÖREV (GÜN)'}
                                                     {activeTab === 6 && 'TOPLAM GÖREV (GÜN)'}
+                                                    {activeTab === 7 && 'ORT. TOPLAM PERİYOT'}
                                                 </th>
-                                                <th className="p-2">
-                                                    {activeTab === 1 && 'TOPLAM İZİN (GÜN)'}
-                                                    {activeTab === 2 && 'TOPLAM GÜN'}
-                                                    {activeTab === 3 && 'İZİN ORANI (%)'}
-                                                    {activeTab === 4 && 'AKTİF DÖNEM GÜNÜ'}
-                                                    {activeTab === 5 && 'PLANSIZ GÖREV (GÜN)'}
-                                                    {activeTab === 6 && 'DIŞ GÖREV (GÜN)'}
-                                                </th>
+                                                {activeTab !== 7 && (
+                                                    <th className="p-2">
+                                                        {activeTab === 1 && 'TOPLAM İZİN (GÜN)'}
+                                                        {activeTab === 2 && 'TOPLAM GÜN'}
+                                                        {activeTab === 3 && 'İZİN ORANI (%)'}
+                                                        {activeTab === 4 && 'AKTİF DÖNEM GÜNÜ'}
+                                                        {activeTab === 5 && 'PLANSIZ GÖREV (GÜN)'}
+                                                        {activeTab === 6 && 'DIŞ GÖREV (GÜN)'}
+                                                    </th>
+                                                )}
                                                 <th className="p-2">ÖZET</th>
                                             </tr>
                                         </thead>
@@ -5919,47 +6463,125 @@ const AnalyticsDashboardModal = ({
                                             {fleetSummaryRows.map(r => (
                                                 <tr key={r.fleetName} className="border-b border-forest-800">
                                                     <td className="p-2 text-left font-bold text-white">{r.fleetName}</td>
-                                                    <td className="p-2 font-semibold" style={{ color: activeTab === 1 ? '#258f4d' : activeTab === 2 ? '#3498db' : activeTab === 3 ? '#27ae60' : activeTab === 4 ? '#9b59b6' : activeTab === 5 ? '#258f4d' : '#2980b9' }}>
+                                                    <td className="p-2 font-semibold" style={{ color: activeTab === 1 ? '#258f4d' : activeTab === 2 ? '#3498db' : activeTab === 3 ? '#27ae60' : activeTab === 4 ? '#9b59b6' : activeTab === 5 ? '#258f4d' : activeTab === 7 ? '#0d9488' : '#2980b9' }}>
                                                         {activeTab === 1 && r.avgToplamGorev}
                                                         {activeTab === 2 && r.avgToplamIzin}
                                                         {activeTab === 3 && `%${r.gorevPct}`}
                                                         {activeTab === 4 && r.avgToplamGorev}
                                                         {activeTab === 5 && r.avgPlanli}
                                                         {activeTab === 6 && r.avgGorevOnly}
+                                                        {activeTab === 7 && (periodSummary.byFleet[r.fleetName]?.avgTotalPeriods ?? 0)}
                                                     </td>
-                                                    <td className="p-2 font-semibold" style={{ color: activeTab === 1 ? '#e67e22' : activeTab === 2 ? '#9ca3af' : activeTab === 3 ? '#e5a900' : activeTab === 4 ? '#9ca3af' : activeTab === 5 ? '#e74c3c' : '#d35400' }}>
-                                                        {activeTab === 1 && r.avgToplamIzin}
-                                                        {activeTab === 2 && r.totalAll}
-                                                        {activeTab === 3 && `%${r.izinPct}`}
-                                                        {activeTab === 4 && r.totalAll}
-                                                        {activeTab === 5 && r.avgPlansiz}
-                                                        {activeTab === 6 && r.avgDisGorev}
+                                                    {activeTab !== 7 && (
+                                                        <td className="p-2 font-semibold" style={{ color: activeTab === 1 ? '#e67e22' : activeTab === 2 ? '#9ca3af' : activeTab === 3 ? '#e5a900' : activeTab === 4 ? '#9ca3af' : activeTab === 5 ? '#e74c3c' : '#d35400' }}>
+                                                            {activeTab === 1 && r.avgToplamIzin}
+                                                            {activeTab === 2 && r.totalAll}
+                                                            {activeTab === 3 && `%${r.izinPct}`}
+                                                            {activeTab === 4 && r.totalAll}
+                                                            {activeTab === 5 && r.avgPlansiz}
+                                                            {activeTab === 6 && r.avgDisGorev}
+                                                        </td>
+                                                    )}
+                                                    <td className="p-2 text-forest-300">
+                                                        {activeTab === 7 ? `${periodSummary.byFleet[r.fleetName]?.count || 0} Personel` : r.oranText}
                                                     </td>
-                                                    <td className="p-2 text-forest-300">{r.oranText}</td>
                                                 </tr>
                                             ))}
                                             <tr className="border-t-2 border-forest-500 bg-forest-800/60 font-bold text-white">
                                                 <td className="p-2 text-left text-white">GENEL ORTALAMA</td>
-                                                <td className="p-2" style={{ color: activeTab === 1 ? '#258f4d' : activeTab === 2 ? '#3498db' : activeTab === 3 ? '#27ae60' : activeTab === 4 ? '#9b59b6' : activeTab === 5 ? '#258f4d' : '#2980b9' }}>
+                                                <td className="p-2" style={{ color: activeTab === 1 ? '#258f4d' : activeTab === 2 ? '#3498db' : activeTab === 3 ? '#27ae60' : activeTab === 4 ? '#9b59b6' : activeTab === 5 ? '#258f4d' : activeTab === 7 ? '#0d9488' : '#2980b9' }}>
                                                     {activeTab === 1 && overallSummary.avgToplamGorev}
                                                     {activeTab === 2 && overallSummary.avgToplamIzin}
                                                     {activeTab === 3 && `%${overallSummary.gorevPct}`}
                                                     {activeTab === 4 && overallSummary.avgToplamGorev}
                                                     {activeTab === 5 && overallSummary.avgPlanli}
                                                     {activeTab === 6 && overallSummary.avgGorevOnly}
+                                                    {activeTab === 7 && periodSummary.overall.avgTotalPeriods}
                                                 </td>
-                                                <td className="p-2" style={{ color: activeTab === 1 ? '#e67e22' : activeTab === 2 ? '#9ca3af' : activeTab === 3 ? '#e5a900' : activeTab === 4 ? '#9ca3af' : activeTab === 5 ? '#e74c3c' : '#d35400' }}>
-                                                    {activeTab === 1 && overallSummary.avgToplamIzin}
-                                                    {activeTab === 2 && overallSummary.totalAll}
-                                                    {activeTab === 3 && `%${overallSummary.izinPct}`}
-                                                    {activeTab === 4 && overallSummary.totalAll}
-                                                    {activeTab === 5 && overallSummary.avgPlansiz}
-                                                    {activeTab === 6 && overallSummary.avgDisGorev}
-                                                </td>
-                                                <td className="p-2 text-forest-200">{overallSummary.oranText}</td>
+                                                {activeTab !== 7 && (
+                                                    <td className="p-2" style={{ color: activeTab === 1 ? '#e67e22' : activeTab === 2 ? '#9ca3af' : activeTab === 3 ? '#e5a900' : activeTab === 4 ? '#9ca3af' : activeTab === 5 ? '#e74c3c' : '#d35400' }}>
+                                                        {activeTab === 1 && overallSummary.avgToplamIzin}
+                                                        {activeTab === 2 && overallSummary.totalAll}
+                                                        {activeTab === 3 && `%${overallSummary.izinPct}`}
+                                                        {activeTab === 4 && overallSummary.totalAll}
+                                                        {activeTab === 5 && overallSummary.avgPlansiz}
+                                                        {activeTab === 6 && overallSummary.avgDisGorev}
+                                                    </td>
+                                                )}
+                                                <td className="p-2 text-forest-200">{activeTab === 7 ? 'Tüm Birimler Ort.' : overallSummary.oranText}</td>
                                             </tr>
                                         </tbody>
                                     </table>
+                                </div>
+                            )}
+
+                            {activeTab === 7 && (
+                                <div className="space-y-5">
+                                    {periodSummary.allCities.length > 0 && (
+                                        <div className="bg-forest-950 p-4 sm:p-5 rounded-xl border border-forest-700 shadow-inner relative h-80 sm:h-[380px]">
+                                            <canvas ref={cityChartCanvasRef}></canvas>
+                                        </div>
+                                    )}
+                                    <div className="bg-forest-950/90 rounded-xl border border-forest-700 overflow-x-auto">
+                                        <div className="px-4 py-2.5 bg-forest-950 border-b border-forest-700 text-xs font-bold text-teal-300">
+                                            İL BAZLI BİRİM GÖREV YERİ PERİYOT ORTALAMALARI (BİRİMLER vs TÜM BİRİMLER ORT.)
+                                        </div>
+                                        {periodSummary.allCities.length === 0 ? (
+                                            <div className="p-4 text-xs text-forest-400 text-center">Seçili tarih aralığında il seçilmiş görev periyodu bulunamadı.</div>
+                                        ) : (
+                                            <table className="w-full text-xs text-center border-collapse">
+                                                <thead>
+                                                    <tr className="bg-forest-800 text-forest-100 border-b border-forest-700">
+                                                        <th className="p-2 text-left">GÖREV İLİ</th>
+                                                        {summaryFleets.map(f => <th key={f} className="p-2">{f}</th>)}
+                                                        <th className="p-2 bg-blue-900/50 text-blue-200">TÜM BİRİMLER ORT.</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {periodSummary.allCities.slice(0, 12).map(city => (
+                                                        <tr key={city} className="border-b border-forest-800">
+                                                            <td className="p-2 text-left font-bold text-white">{city}</td>
+                                                            {summaryFleets.map(f => (
+                                                                <td key={f} className="p-2 text-forest-200">{periodSummary.byFleet[f]?.cityAvgs?.[city] ?? 0}</td>
+                                                            ))}
+                                                            <td className="p-2 font-bold bg-blue-950/40 text-blue-300">{periodSummary.overall.cityAvgs?.[city] ?? 0}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        )}
+                                    </div>
+                                    <div className="bg-forest-950/90 rounded-xl border border-forest-700 overflow-hidden">
+                                        <div className="px-4 py-2.5 bg-forest-950 border-b border-forest-700 text-xs font-bold text-amber-300">
+                                            GÖREV PERİYOT SAYILARI ({includedPeriodStats.length} Personel)
+                                        </div>
+                                        <div className="max-h-80 overflow-y-auto overflow-x-auto">
+                                            <table className="w-full text-xs text-center border-collapse">
+                                                <thead className="sticky top-0 bg-forest-800 text-forest-100 border-b border-forest-700">
+                                                    <tr>
+                                                        <th className="p-2">SIRA</th>
+                                                        <th className="p-2 text-left">AD SOYADI</th>
+                                                        <th className="p-2">FİLO</th>
+                                                        <th className="p-2 text-amber-300">FARKLI İL SAYISI</th>
+                                                        <th className="p-2 text-teal-300">TOPLAM PERİYOT</th>
+                                                        <th className="p-2 text-left">İL BAZLI PERİYOT DAĞILIMI</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {includedPeriodStats.map((st, idx) => (
+                                                        <tr key={st.person.id} className="border-b border-forest-800 hover:bg-forest-800/30">
+                                                            <td className="p-2 text-forest-400">{idx + 1}</td>
+                                                            <td className="p-2 text-left font-semibold text-white">{st.person.fullName}</td>
+                                                            <td className="p-2 text-forest-300">{st.fleetGroup || st.fleet}</td>
+                                                            <td className="p-2 font-bold text-amber-300">{st.distinctDutyCitiesCount || 0}</td>
+                                                            <td className="p-2 font-bold text-teal-300">{st.totalPeriods || 0}</td>
+                                                            <td className="p-2 text-left text-forest-300">{st.periodBreakdownText || 'Görev Periyodu Yok'}</td>
+                                                        </tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </div>
                                 </div>
                             )}
 
@@ -6497,6 +7119,7 @@ const AttendanceView = ({ initialModel = null, initialStartDate = getTodayString
     const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
 
     // Report
+    const [dashboardDate, setDashboardDate] = useState(getTodayString());
     const [dates, setDates] = useState({ start: getTodayString(), end: getTodayString() });
     const [isReportReady, setIsReportReady] = useState(false);
     const [reportUnit, setReportUnit] = useState('TÜM BİRİMLER');
@@ -6784,7 +7407,7 @@ const AttendanceView = ({ initialModel = null, initialStartDate = getTodayString
         setIsLiveSyncing(true);
 
         // 2. Sadece hedeflenen tarihin (bugünün) verilerini hızlıca çek
-        const targetDate = dates.start || getTodayString();
+        const targetDate = dashboardDate || getTodayString();
         storageService.preload(targetDate)
             .then(() => {
                 loadDashboardData();
@@ -6796,7 +7419,7 @@ const AttendanceView = ({ initialModel = null, initialStartDate = getTodayString
                 setIsUnitsLoading(false);
                 setIsLiveSyncing(false);
             });
-    }, [dates.start, loadDashboardData]);
+    }, [dashboardDate, loadDashboardData]);
 
     const handleBackToDashboard = () => {
         if (hasUnsavedChanges) {
@@ -7757,9 +8380,7 @@ const AttendanceView = ({ initialModel = null, initialStartDate = getTodayString
                 days.push(new Date(td[0], td[1]-1, td[2], 12,0,0)); 
             }
             else { 
-                const sd = dates.start.split('-'), ed = dates.end.split('-');
-                let current = new Date(sd[0], sd[1]-1, sd[2], 12,0,0), end = new Date(ed[0], ed[1]-1, ed[2], 12,0,0); 
-                while(current <= end) { days.push(new Date(current)); current.setDate(current.getDate() + 1); } 
+                days = getDaysInRange(startDateForFilter, endDateForFilter);
             }
             const uniqueAbsentIds = new Set();
             const beyanList = []; 
@@ -8042,6 +8663,13 @@ else {
             return false;
         };
 
+        const recMap = new Map();
+        (recsSource || []).forEach(x => {
+            if (!x || !x.status || x.status === '') return;
+            const k = `${String(x.personId)}__${normalizeDate(x.date)}`;
+            if (!recMap.has(k)) recMap.set(k, x);
+        });
+
         const personStats = targetP.map(p => {
             const pActiveFrom = normalizeDate(p.activeFrom || p.ACTIVE_FROM || '');
             const pActiveUntil = normalizeDate(p.activeUntil || p.ACTIVE_UNTIL || '');
@@ -8057,15 +8685,39 @@ else {
             let disGorev = 0;
             const disGorevCities = {};
 
+            let totalPeriods = 0;
+            let totalPeriodDays = 0;
+            const cityPeriodCounts = {};
+            const cityPeriodDays = {};
+            let activePeriodOpen = false;
+            let activePeriodDays = 0;
+            let activePeriodCities = null;
+            const closeActivePeriod = () => {
+                if (activePeriodOpen && activePeriodDays > 0) {
+                    totalPeriods += 1;
+                    totalPeriodDays += activePeriodDays;
+                    if (activePeriodCities) {
+                        activePeriodCities.forEach(c => {
+                            cityPeriodCounts[c] = (cityPeriodCounts[c] || 0) + 1;
+                        });
+                    }
+                }
+                activePeriodOpen = false;
+                activePeriodDays = 0;
+                activePeriodCities = null;
+            };
+
             days.forEach(d => {
                 const dStr = normalizeDate(d);
                 if ((pActiveUntil && dStr > pActiveUntil) || (pActiveFrom && dStr < pActiveFrom)) {
+                    closeActivePeriod();
                     return;
                 }
 
-                const r = (recsSource || []).find(x => x.personId === p.id && x.date === dStr && x.status && x.status !== '');
+                const r = recMap.get(`${String(p.id)}__${dStr}`);
                 if (!r) {
                     mesai += 1;
+                    closeActivePeriod();
                     return;
                 }
 
@@ -8082,6 +8734,7 @@ else {
                     locUpper.includes('BEKLEME')
                 ) {
                     bekleme += 1;
+                    closeActivePeriod();
                 } else if (
                     st === 'P.YOK' || st === 'P. YOK' || st === 'PERSONEL YOK' ||
                     fullTextUpper.includes('P.YOK') ||
@@ -8090,6 +8743,7 @@ else {
                     fullTextUpper.includes('P. YOK')
                 ) {
                     diger += 1;
+                    closeActivePeriod();
                 } else if (
                     fullTextUpper.includes('MUAYENE') ||
                     fullTextUpper.includes('ÖLÜM') || fullTextUpper.includes('OLUM') ||
@@ -8097,12 +8751,14 @@ else {
                     fullTextUpper.includes('EVLİLİK') || fullTextUpper.includes('EVLILIK')
                 ) {
                     diger += 1;
+                    closeActivePeriod();
                 } else if (
                     fullTextUpper.includes('OGM') ||
                     fullTextUpper.includes('SSB') ||
                     fullTextUpper.includes('TOPLANTI')
                 ) {
                     mesai += 1;
+                    closeActivePeriod();
                 } else if (st === AttendanceStatus.DUTY) {
                     if ((r.dutyType || DutyType.PLANNED) === DutyType.UNPLANNED) {
                         plansizGorev += 1;
@@ -8114,11 +8770,27 @@ else {
                         disGorev += 1;
                         disGorevCities[dutyLocNorm] = (disGorevCities[dutyLocNorm] || 0) + 1;
                     }
+                    const periodCity = (dutyLocNorm && dutyLocNorm !== 'BEKLEME' && dutyLocNorm !== 'MERKEZ') ? dutyLocNorm : '';
+                    if (periodCity) {
+                        if (!activePeriodOpen) {
+                            activePeriodOpen = true;
+                            activePeriodDays = 0;
+                            activePeriodCities = new Set();
+                        }
+                        activePeriodDays += 1;
+                        activePeriodCities.add(periodCity);
+                        cityPeriodDays[periodCity] = (cityPeriodDays[periodCity] || 0) + 1;
+                    } else {
+                        closeActivePeriod();
+                    }
                 } else if (st === AttendanceStatus.PRESENT) {
                     mesai += 1;
+                    closeActivePeriod();
                 } else if (st === AttendanceStatus.PUBLIC_HOLIDAY) {
                     diger += 1;
+                    closeActivePeriod();
                 } else if (st === AttendanceStatus.LEAVE) {
+                    closeActivePeriod();
                     const lt = r.leaveType;
                     if (lt === LeaveType.OVERTIME || lt === 'F.M.İ' || lt === 'FMİ' || fullTextUpper.includes('FAZLA MESAİ')) {
                         fmi += 1;
@@ -8145,10 +8817,13 @@ else {
                     st === AttendanceStatus.OTHER
                 ) {
                     diger += 1;
+                    closeActivePeriod();
                 } else {
                     diger += 1;
+                    closeActivePeriod();
                 }
             });
+            closeActivePeriod();
 
             const toplamGorev = planliGorev + plansizGorev + bekleme + mesai;
             const toplamIzin = fmi + yi + gi + diger;
@@ -8181,6 +8856,12 @@ else {
                 .map(([city, cnt]) => `${city} (${cnt} Gün)`)
                 .join(', ');
 
+            const distinctDutyCitiesCount = Object.keys(cityPeriodCounts).length;
+            const periodBreakdownText = Object.entries(cityPeriodCounts)
+                .sort((a, b) => (b[1] - a[1]) || ((cityPeriodDays[b[0]] || 0) - (cityPeriodDays[a[0]] || 0)) || a[0].localeCompare(b[0], 'tr-TR'))
+                .map(([city, cnt]) => `${city} (${cnt} Periyot / ${cityPeriodDays[city] || 0} Gün)`)
+                .join(', ');
+
             return {
                 person: p,
                 fleet: u,
@@ -8198,6 +8879,12 @@ else {
                 disGorev,
                 disGorevCities,
                 disGorevCitiesText,
+                totalPeriods,
+                distinctDutyCitiesCount,
+                totalPeriodDays,
+                cityPeriodCounts,
+                cityPeriodDays,
+                periodBreakdownText,
                 fmi,
                 yi,
                 gi,
@@ -8215,6 +8902,8 @@ else {
                     avgPlanli: 0, avgPlansiz: 0, avgBekleme: 0, avgMesai: 0,
                     avgToplamGorev: 0,
                     avgDisGorev: 0,
+                    avgTotalPeriods: 0,
+                    avgDistinctCities: 0,
                     avgFmi: 0, avgYi: 0, avgGi: 0, avgDiger: 0,
                     avgToplamIzin: 0,
                     totalAll: 0
@@ -8230,6 +8919,8 @@ else {
             const rawGi = list.reduce((acc, c) => acc + c.gi, 0) / count;
             const rawDiger = list.reduce((acc, c) => acc + c.diger, 0) / count;
             const avgDisGorev = Number((list.reduce((acc, c) => acc + (c.disGorev || 0), 0) / count).toFixed(1));
+            const avgTotalPeriods = Number((list.reduce((acc, c) => acc + (c.totalPeriods || 0), 0) / count).toFixed(2));
+            const avgDistinctCities = Number((list.reduce((acc, c) => acc + (c.distinctDutyCitiesCount || 0), 0) / count).toFixed(2));
 
             const rawValues = [rawPlanli, rawPlansiz, rawBekleme, rawMesai, rawFmi, rawYi, rawGi, rawDiger];
             const rawSum = rawValues.reduce((a, b) => a + b, 0);
@@ -8258,6 +8949,8 @@ else {
                 avgPlanli, avgPlansiz, avgBekleme, avgMesai,
                 avgToplamGorev,
                 avgDisGorev,
+                avgTotalPeriods,
+                avgDistinctCities,
                 avgFmi, avgYi, avgGi, avgDiger,
                 avgToplamIzin,
                 totalAll
@@ -8276,8 +8969,9 @@ else {
     }, [dates, statExcludedPersonIds]);
 
     const liveAnalyticsData = useMemo(() => {
+        if (!showAnalyticsModal) return null;
         return computeStatisticsReportData(allRecs, allPersonnel);
-    }, [computeStatisticsReportData, allRecs, allPersonnel]);
+    }, [showAnalyticsModal, computeStatisticsReportData, allRecs, allPersonnel]);
 
     const exportStatisticsExcel = async (overrideOrbisMap = null, overrideOrbisRows = null) => {
         setLoading(true);
@@ -8441,7 +9135,7 @@ else {
 
     // MOBILE DASHBOARD (Aşağı Açılır Liste Kutucuğu + Yoklama Türüne Göre Anında Liste)
     if (isMobile && !selModel) {
-        const selectedDateStr = dates.start || getTodayString();
+        const selectedDateStr = dashboardDate || getTodayString();
         const unitOrder = ["YÖNETİM", "BELL-429", "C-650", "B-360", "T-70", "AT-802", "TEKNİK EKİP", "YER DESTEK"];
         
         const getPUnit = (p) => {
@@ -8541,8 +9235,8 @@ else {
                         <span className="text-xs text-forest-300 font-bold">Tarih:</span>
                         <input 
                             type="date" 
-                            value={dates.start} 
-                            onChange={e => setDates({ start: e.target.value, end: e.target.value })} 
+                            value={dashboardDate} 
+                            onChange={e => { const v = e.target.value; setDashboardDate(v); setDates({ start: v, end: v }); }} 
                             disabled={isLiveSyncing || isUnitsLoading}
                             className="bg-forest-950 text-white border border-forest-700 rounded px-2 py-1 text-xs outline-none disabled:opacity-40 disabled:cursor-not-allowed"
                         />
@@ -8933,11 +9627,11 @@ else {
                         attendance={allRecs} 
                         reportUnit={reportUnit}
                         reportSearch={reportSearch}
-                        selectedDate={dates.start}
+                        selectedDate={dashboardDate}
                     />
                 )}
 
-                {showAnalyticsModal && (
+                {showAnalyticsModal && liveAnalyticsData && (
                     <AnalyticsDashboardModal
                         onClose={() => setShowAnalyticsModal(false)}
                         sDate={liveAnalyticsData.sDate}
@@ -9209,11 +9903,11 @@ else {
                     attendance={allRecs} 
                     reportUnit={reportUnit}
                     reportSearch={reportSearch}
-                    selectedDate={dates.start}
+                    selectedDate={dashboardDate}
                 />
             )}
 
-            {showAnalyticsModal && (
+            {showAnalyticsModal && liveAnalyticsData && (
                 <AnalyticsDashboardModal
                     onClose={() => setShowAnalyticsModal(false)}
                     sDate={liveAnalyticsData.sDate}
